@@ -409,7 +409,6 @@ export function WeekBoard({
         onOpenChange={setMagicPlanOpen}
         slots={slots}
         meals={meals}
-        weekStart={weekStart}
         onApplied={(applied) => {
           startTransition(() => {
             for (const item of applied) {
