@@ -1,0 +1,1097 @@
+"use client"
+
+import { useMemo, useRef, useState } from "react"
+import {
+  AlertCircle,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Link2,
+  Loader2,
+  Pencil,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  ShieldCheck,
+  Sparkles,
+  Unlink2,
+  X,
+} from "lucide-react"
+import { toast } from "sonner"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { Textarea } from "@/components/ui/textarea"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
+import { DuplicateConflictCard } from "@/components/duplicate-conflict-card"
+import { generateBasicRecipesAction } from "@/lib/actions/ai"
+import { commitReviewedIdeasAction } from "@/lib/actions/meals"
+import type { GeneratedDishRecipe } from "@/lib/ai/recipe-generator"
+import {
+  buildImportCommitPlan,
+  countUnresolvedConflicts,
+  detectImportConflicts,
+  reuniteReviewItems,
+  splitReunitedItem,
+  type CatalogDecision,
+  type ImportConflict,
+  type ImportDecisions,
+  type IntraScanDecision,
+  type ReviewDraftItem,
+  type ReviewIngredient,
+} from "@/lib/domain/import-review"
+import type { MealWithIngredients } from "@/lib/domain/meals"
+import { actionErrorMessage } from "@/lib/errors"
+import { normalizeName } from "@/lib/ingredients"
+import { cn } from "@/lib/utils"
+
+function isCatalogDecision(value: unknown): value is CatalogDecision {
+  return (
+    value === "keep_existing" ||
+    value === "replace_existing" ||
+    value === "keep_both"
+  )
+}
+
+function isIntraScanDecision(value: unknown): value is IntraScanDecision {
+  return (
+    value === "keep_first" ||
+    value === "replace_with_second" ||
+    value === "keep_both"
+  )
+}
+
+function isConflictResolved(
+  conflict: ImportConflict,
+  decisions: ImportDecisions
+): boolean {
+  const decision = decisions[conflict.key]
+  return conflict.kind === "intra_scan"
+    ? isIntraScanDecision(decision)
+    : isCatalogDecision(decision)
+}
+
+function findGeneratedRecipe(
+  recipes: Record<string, GeneratedDishRecipe>,
+  title: string
+): GeneratedDishRecipe | undefined {
+  if (title in recipes) return recipes[title]
+  const trimmed = title.trim()
+  if (trimmed in recipes) return recipes[trimmed]
+  const norm = normalizeName(trimmed)
+  if (!norm) return undefined
+  for (const [key, value] of Object.entries(recipes)) {
+    if (normalizeName(key) === norm || normalizeName(value.dish) === norm) {
+      return value
+    }
+  }
+  return undefined
+}
+
+type RenderBlock =
+  | {
+      kind: "group"
+      groupId: string
+      groupLabel: string
+      items: ReviewDraftItem[]
+    }
+  | {
+      kind: "single"
+      item: ReviewDraftItem
+    }
+
+export type ImportReviewPanelProps = {
+  items: ReviewDraftItem[]
+  existingMeals: MealWithIngredients[]
+  fallbackNotice?: string | null
+  transcribedText?: string
+  onItemsChange: (next: ReviewDraftItem[]) => void
+  onReExtractText?: (text: string) => Promise<void> | void
+  onBack: () => void
+  onCommitted: (meals: MealWithIngredients[]) => void
+  isReExtracting?: boolean
+}
+
+export function ImportReviewPanel({
+  items,
+  existingMeals,
+  fallbackNotice,
+  transcribedText,
+  onItemsChange,
+  onReExtractText,
+  onBack,
+  onCommitted,
+  isReExtracting = false,
+}: ImportReviewPanelProps) {
+  const [decisions, setDecisions] = useState<ImportDecisions>({})
+  const [regeneratingIds, setRegeneratingIds] = useState<Set<string>>(
+    () => new Set()
+  )
+  const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set())
+  const [newIngredients, setNewIngredients] = useState<
+    Record<string, { name: string; qty: string }>
+  >({})
+  const [showTranscribedText, setShowTranscribedText] = useState(false)
+  const [draftTranscribedText, setDraftTranscribedText] = useState<
+    string | null
+  >(null)
+  const [isCommitting, setIsCommitting] = useState(false)
+
+  const editableTranscribedText = draftTranscribedText ?? transcribedText ?? ""
+
+  const conflictSectionRef = useRef<HTMLDivElement | null>(null)
+  const conflictCardRefs = useRef<Record<string, HTMLDivElement | null>>({})
+
+  const itemsById = useMemo(() => {
+    const map = new Map<string, ReviewDraftItem>()
+    for (const item of items) {
+      map.set(item.id, item)
+    }
+    return map
+  }, [items])
+
+  const conflicts = useMemo(
+    () => detectImportConflicts(items, existingMeals, decisions),
+    [items, existingMeals, decisions]
+  )
+
+  const unresolvedCount = useMemo(
+    () => countUnresolvedConflicts(conflicts, decisions),
+    [conflicts, decisions]
+  )
+
+  const commitPlan = useMemo(() => {
+    if (unresolvedCount > 0) return null
+    return buildImportCommitPlan(items, conflicts, decisions)
+  }, [unresolvedCount, items, conflicts, decisions])
+
+  const includedCount = useMemo(
+    () => items.filter((item) => item.included).length,
+    [items]
+  )
+
+  const hasAutoMergedExactDuplicates = useMemo(
+    () => items.some((item) => item.occurrences > 1),
+    [items]
+  )
+
+  const renderBlocks = useMemo<RenderBlock[]>(() => {
+    const groupCounts = new Map<string, number>()
+    for (const item of items) {
+      if (item.sourceGroupId) {
+        groupCounts.set(
+          item.sourceGroupId,
+          (groupCounts.get(item.sourceGroupId) ?? 0) + 1
+        )
+      }
+    }
+
+    const seenGroups = new Set<string>()
+    const blocks: RenderBlock[] = []
+
+    for (const item of items) {
+      const groupId = item.sourceGroupId
+      if (groupId && (groupCounts.get(groupId) ?? 0) >= 2) {
+        if (seenGroups.has(groupId)) continue
+        seenGroups.add(groupId)
+        const groupItems = items.filter((candidate) => candidate.sourceGroupId === groupId)
+        const groupLabel =
+          groupItems.find((candidate) => candidate.sourceGroupLabel?.trim())
+            ?.sourceGroupLabel ??
+          groupItems.map((candidate) => candidate.title).join(" / ")
+        blocks.push({
+          kind: "group",
+          groupId,
+          groupLabel,
+          items: groupItems,
+        })
+      } else {
+        blocks.push({ kind: "single", item })
+      }
+    }
+
+    return blocks
+  }, [items])
+
+  function scrollToFirstUnresolved() {
+    const firstUnresolved = conflicts.find(
+      (conflict) => !isConflictResolved(conflict, decisions)
+    )
+    if (firstUnresolved) {
+      const node = conflictCardRefs.current[firstUnresolved.key]
+      if (node) {
+        node.scrollIntoView({ behavior: "smooth", block: "center" })
+        return
+      }
+    }
+    conflictSectionRef.current?.scrollIntoView({
+      behavior: "smooth",
+      block: "start",
+    })
+  }
+
+  function toggleIncluded(itemId: string) {
+    onItemsChange(
+      items.map((item) =>
+        item.id === itemId ? { ...item, included: !item.included } : item
+      )
+    )
+  }
+
+  function selectAll() {
+    onItemsChange(items.map((item) => ({ ...item, included: true })))
+  }
+
+  function deselectAll() {
+    onItemsChange(items.map((item) => ({ ...item, included: false })))
+  }
+
+  function toggleExpanded(itemId: string) {
+    setExpandedIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(itemId)) next.delete(itemId)
+      else next.add(itemId)
+      return next
+    })
+  }
+
+  function updateItemTitle(itemId: string, title: string) {
+    onItemsChange(
+      items.map((item) => (item.id === itemId ? { ...item, title } : item))
+    )
+  }
+
+  function updateItemIngredient(
+    itemId: string,
+    ingIdx: number,
+    patch: Partial<ReviewIngredient>
+  ) {
+    onItemsChange(
+      items.map((item) => {
+        if (item.id !== itemId) return item
+        const updatedIngredients = item.ingredients.map((ing, idx) =>
+          idx === ingIdx ? { ...ing, ...patch } : ing
+        )
+        return { ...item, ingredients: updatedIngredients }
+      })
+    )
+  }
+
+  function removeItemIngredient(itemId: string, ingIdx: number) {
+    onItemsChange(
+      items.map((item) => {
+        if (item.id !== itemId) return item
+        const updatedIngredients = item.ingredients.filter(
+          (_, idx) => idx !== ingIdx
+        )
+        return {
+          ...item,
+          ingredients: updatedIngredients,
+          recipeSource:
+            updatedIngredients.length === 0 ? "none" : item.recipeSource,
+        }
+      })
+    )
+  }
+
+  function addItemIngredient(itemId: string) {
+    const draft = newIngredients[itemId]
+    const cleanName = draft?.name.trim() ?? ""
+    if (!cleanName) return
+    const cleanQty = draft?.qty.trim() ?? ""
+
+    const entry: ReviewIngredient = cleanQty
+      ? { name: cleanName, quantity: cleanQty }
+      : { name: cleanName }
+
+    onItemsChange(
+      items.map((item) => {
+        if (item.id !== itemId) return item
+        return {
+          ...item,
+          ingredients: [...item.ingredients, entry],
+          recipeSource:
+            item.recipeSource === "none" ? "default" : item.recipeSource,
+        }
+      })
+    )
+    setNewIngredients((prev) => ({
+      ...prev,
+      [itemId]: { name: "", qty: "" },
+    }))
+  }
+
+  function handleReunite(itemIds: string[]) {
+    if (itemIds.length < 2) return
+    try {
+      const result = reuniteReviewItems(items, itemIds)
+      onItemsChange(result.items)
+      toast.success("Plats réunis en une seule idée")
+    } catch (err) {
+      toast.error(actionErrorMessage(err))
+    }
+  }
+
+  function handleSplit(mergedItemId: string) {
+    const next = splitReunitedItem(items, mergedItemId)
+    onItemsChange(next)
+    toast.success("Plats séparés à nouveau")
+  }
+
+  async function handleRegenerateRecipe(item: ReviewDraftItem) {
+    const trimmedTitle = item.title.trim()
+    if (!trimmedTitle || regeneratingIds.has(item.id)) return
+
+    setRegeneratingIds((prev) => {
+      const next = new Set(prev)
+      next.add(item.id)
+      return next
+    })
+
+    try {
+      const res = await generateBasicRecipesAction([trimmedTitle])
+      const generated = findGeneratedRecipe(res.recipes, trimmedTitle)
+      if (!generated || generated.ingredients.length === 0) {
+        toast.info(
+          "Aucune recette basique trouvée pour ce plat. Ajoutez vos ingrédients manuellement."
+        )
+        return
+      }
+
+      const nextIngredients: ReviewIngredient[] = generated.ingredients.map(
+        (ing) =>
+          ing.quantity !== undefined
+            ? { name: ing.name, quantity: ing.quantity }
+            : { name: ing.name }
+      )
+
+      onItemsChange(
+        items.map((current) =>
+          current.id === item.id
+            ? {
+                ...current,
+                ingredients: nextIngredients,
+                recipeSource: generated.recipeSource,
+              }
+            : current
+        )
+      )
+
+      toast.success(
+        generated.recipeSource === "ai"
+          ? `Recette basique IA générée pour « ${trimmedTitle} »`
+          : `Recette par défaut appliquée pour « ${trimmedTitle} »`
+      )
+    } catch (err) {
+      toast.error(actionErrorMessage(err))
+    } finally {
+      setRegeneratingIds((prev) => {
+        const next = new Set(prev)
+        next.delete(item.id)
+        return next
+      })
+    }
+  }
+
+  async function handleCommit() {
+    if (!commitPlan || unresolvedCount > 0 || isCommitting) return
+    const totalToPersist =
+      commitPlan.toCreate.length + commitPlan.toUpdate.length
+    if (totalToPersist === 0) {
+      toast.info("Aucun plat à enregistrer.")
+      return
+    }
+
+    setIsCommitting(true)
+    try {
+      const res = await commitReviewedIdeasAction({
+        toCreate: commitPlan.toCreate,
+        toUpdate: commitPlan.toUpdate,
+      })
+      const parts: string[] = []
+      if (res.createdCount > 0) {
+        parts.push(
+          `${res.createdCount} nouvelle${res.createdCount > 1 ? "s" : ""} idée${res.createdCount > 1 ? "s" : ""} ajoutée${res.createdCount > 1 ? "s" : ""}`
+        )
+      }
+      if (res.updatedCount > 0) {
+        parts.push(
+          `${res.updatedCount} recette${res.updatedCount > 1 ? "s" : ""} mise${res.updatedCount > 1 ? "s" : ""} à jour`
+        )
+      }
+      toast.success(
+        parts.length > 0 ? parts.join(" · ") : "Idées enregistrées !"
+      )
+      onCommitted(res.meals)
+    } catch (err) {
+      toast.error(actionErrorMessage(err))
+    } finally {
+      setIsCommitting(false)
+    }
+  }
+
+  function renderRecipeBadge(item: ReviewDraftItem) {
+    const count = item.ingredients.length
+    if (count === 0) {
+      return (
+        <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:text-amber-300">
+          <AlertCircle className="size-3" />
+          <span>Sans ingrédients</span>
+        </span>
+      )
+    }
+    if (item.recipeSource === "ai") {
+      return (
+        <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
+          <Sparkles className="size-3" />
+          <span>Recette IA ({count})</span>
+        </span>
+      )
+    }
+    if (item.recipeSource === "extracted") {
+      return (
+        <span className="inline-flex items-center rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-ink">
+          Recette extraite ({count})
+        </span>
+      )
+    }
+    return (
+      <span className="inline-flex items-center rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+        Recette par défaut ({count})
+      </span>
+    )
+  }
+
+  function renderItemRow(item: ReviewDraftItem) {
+    const isExpanded = expandedIds.has(item.id)
+    const isRegenerating = regeneratingIds.has(item.id)
+    const currentNew = newIngredients[item.id] ?? { name: "", qty: "" }
+    const otherItems = items.filter((other) => other.id !== item.id)
+
+    return (
+      <div
+        key={item.id}
+        className={cn(
+          "flex flex-col rounded-xl border transition-all",
+          item.included
+            ? "border-line bg-surface shadow-2xs"
+            : "border-line/50 bg-bg/50 opacity-65"
+        )}
+      >
+        {/* Ligne 1 : checkbox + titre éditable */}
+        <div className="flex items-center gap-2 p-2.5 sm:gap-2.5">
+          <button
+            type="button"
+            onClick={() => toggleIncluded(item.id)}
+            aria-label={
+              item.included
+                ? `Exclure ${item.title}`
+                : `Inclure ${item.title}`
+            }
+            aria-pressed={item.included}
+            className="tap-press flex size-10 shrink-0 items-center justify-center rounded-lg hover:bg-muted/60"
+          >
+            <span
+              className={cn(
+                "flex size-5 items-center justify-center rounded-md border transition-colors",
+                item.included
+                  ? "border-primary bg-primary text-primary-foreground"
+                  : "border-line bg-bg text-transparent"
+              )}
+            >
+              <Check className="size-3.5 stroke-[3]" />
+            </span>
+          </button>
+
+          <Input
+            value={item.title}
+            maxLength={80}
+            onChange={(e) => updateItemTitle(item.id, e.target.value)}
+            placeholder="Nom du plat"
+            aria-label={`Nom du plat ${item.title}`}
+            className="min-h-10 min-w-0 flex-1 rounded-lg border-line/80 bg-bg/50 font-fraunces text-sm font-semibold text-ink"
+          />
+        </div>
+
+        {/* Ligne 2 : badges + actions */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line/50 px-2.5 py-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {item.occurrences > 1 ? (
+              <span
+                title={`Détecté ${item.occurrences} fois dans ce planning`}
+                className="inline-flex items-center rounded-full border border-primary/25 bg-primary/10 px-2 py-0.5 text-[11px] font-bold text-primary"
+              >
+                ×{item.occurrences}
+              </span>
+            ) : null}
+            {renderRecipeBadge(item)}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {item.mergedFrom && item.mergedFrom.length > 0 ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="tap-press min-h-9 gap-1 rounded-lg border-line bg-bg px-2 text-xs text-ink"
+                onClick={() => handleSplit(item.id)}
+              >
+                <Unlink2 className="size-3.5" />
+                <span>Séparer</span>
+              </Button>
+            ) : null}
+
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="tap-press min-h-9 gap-1 rounded-lg border-line bg-bg px-2 text-xs text-ink"
+              onClick={() => handleRegenerateRecipe(item)}
+              disabled={isRegenerating || !item.title.trim()}
+              title="Régénérer une recette basique pour ce plat"
+            >
+              {isRegenerating ? (
+                <Loader2 className="size-3.5 animate-spin text-primary" />
+              ) : (
+                <Sparkles className="size-3.5 text-primary" />
+              )}
+              <span>Régénérer</span>
+            </Button>
+
+            {otherItems.length > 0 ? (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="tap-press min-h-9 gap-1 rounded-lg border-line bg-bg px-2 text-xs text-ink"
+                  >
+                    <Link2 className="size-3.5 text-muted-foreground" />
+                    <span>Réunir avec…</span>
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  align="end"
+                  className="max-h-56 w-60 overflow-y-auto rounded-xl border border-line bg-surface p-1 shadow-lg"
+                >
+                  {otherItems.map((other) => (
+                    <DropdownMenuItem
+                      key={other.id}
+                      onClick={() => handleReunite([item.id, other.id])}
+                      className="cursor-pointer rounded-lg px-2.5 py-2 text-xs font-medium"
+                    >
+                      <span className="truncate">{other.title}</span>
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ) : null}
+
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="tap-press min-h-9 gap-1 rounded-lg border-line bg-bg px-2 text-xs text-ink"
+              onClick={() => toggleExpanded(item.id)}
+              aria-expanded={isExpanded}
+            >
+              <span>Ingrédients</span>
+              {isExpanded ? (
+                <ChevronUp className="size-3.5" />
+              ) : (
+                <ChevronDown className="size-3.5" />
+              )}
+            </Button>
+          </div>
+        </div>
+
+        {/* Accordéon déroulé : édition inline des ingrédients */}
+        {isExpanded ? (
+          <div className="border-t border-line/60 bg-bg/60 p-3 text-xs">
+            <div className="mb-2 flex items-center justify-between text-[11px] text-muted-foreground">
+              <span>Ingrédients ({item.ingredients.length})</span>
+              <span>Modifiables ci-dessous</span>
+            </div>
+
+            <div className="flex max-h-44 flex-col gap-1.5 overflow-y-auto pr-0.5">
+              {item.ingredients.length === 0 ? (
+                <p className="py-2 text-center text-xs italic text-muted-foreground">
+                  Aucun ingrédient. Ajoutez-en un ci-dessous ou cliquez sur
+                  Régénérer.
+                </p>
+              ) : (
+                item.ingredients.map((ing, ingIdx) => (
+                  <div
+                    key={`${item.id}-ing-${ingIdx}`}
+                    className="flex items-center gap-1.5 rounded-lg border border-line/60 bg-surface px-2 py-1"
+                  >
+                    <Input
+                      value={ing.quantity ?? ""}
+                      placeholder="Qté"
+                      aria-label="Quantité"
+                      onChange={(e) =>
+                        updateItemIngredient(item.id, ingIdx, {
+                          quantity: e.target.value || undefined,
+                        })
+                      }
+                      className="h-8 w-20 shrink-0 font-mono text-xs"
+                    />
+                    <Input
+                      value={ing.name}
+                      placeholder="Ingrédient"
+                      aria-label="Nom de l'ingrédient"
+                      onChange={(e) =>
+                        updateItemIngredient(item.id, ingIdx, {
+                          name: e.target.value,
+                        })
+                      }
+                      className="h-8 min-w-0 flex-1 text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => removeItemIngredient(item.id, ingIdx)}
+                      aria-label={`Supprimer ${ing.name}`}
+                      className="tap-press inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                    >
+                      <X className="size-3.5" />
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+
+            {/* Ajout rapide */}
+            <div className="mt-2 flex items-center gap-1.5 pt-1">
+              <Input
+                value={currentNew.qty}
+                onChange={(e) =>
+                  setNewIngredients((prev) => ({
+                    ...prev,
+                    [item.id]: { ...currentNew, qty: e.target.value },
+                  }))
+                }
+                placeholder="Qté"
+                aria-label="Nouvelle quantité"
+                className="h-9 w-20 shrink-0 bg-surface text-xs"
+              />
+              <Input
+                value={currentNew.name}
+                onChange={(e) =>
+                  setNewIngredients((prev) => ({
+                    ...prev,
+                    [item.id]: { ...currentNew, name: e.target.value },
+                  }))
+                }
+                placeholder="Ajouter un ingrédient..."
+                aria-label="Nouvel ingrédient"
+                className="h-9 min-w-0 flex-1 bg-surface text-xs"
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault()
+                    addItemIngredient(item.id)
+                  }
+                }}
+              />
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="tap-press h-9 shrink-0 rounded-lg bg-surface px-2.5 text-xs"
+                onClick={() => addItemIngredient(item.id)}
+                disabled={!currentNew.name.trim()}
+              >
+                <Plus className="size-3.5 sm:mr-1" />
+                <span className="hidden sm:inline">Ajouter</span>
+              </Button>
+            </div>
+          </div>
+        ) : null}
+      </div>
+    )
+  }
+
+  const totalToPersist = commitPlan
+    ? commitPlan.toCreate.length + commitPlan.toUpdate.length
+    : 0
+
+  const summaryParts: string[] = []
+  if (commitPlan) {
+    if (commitPlan.toCreate.length > 0) {
+      summaryParts.push(
+        `${commitPlan.toCreate.length} nouvelle${commitPlan.toCreate.length > 1 ? "s" : ""} idée${commitPlan.toCreate.length > 1 ? "s" : ""}`
+      )
+    }
+    if (commitPlan.toUpdate.length > 0) {
+      summaryParts.push(
+        `${commitPlan.toUpdate.length} recette${commitPlan.toUpdate.length > 1 ? "s" : ""} remplacée${commitPlan.toUpdate.length > 1 ? "s" : ""}`
+      )
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-4">
+      {/* Barre de résumé supérieure */}
+      <div className="flex flex-col gap-2 rounded-xl border border-line bg-bg/70 p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex size-6 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">
+              <Check className="size-3.5" />
+            </span>
+            <span className="text-xs font-semibold text-ink">
+              {includedCount} sur {items.length} idée
+              {items.length > 1 ? "s" : ""} incluse
+              {includedCount > 1 ? "s" : ""}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="min-h-9 px-2 text-xs text-muted-foreground hover:text-ink"
+              onClick={selectAll}
+            >
+              Tout sélectionner
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="min-h-9 px-2 text-xs text-muted-foreground hover:text-ink"
+              onClick={deselectAll}
+            >
+              Tout désélectionner
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="min-h-9 gap-1 px-2 text-xs text-muted-foreground hover:text-ink"
+              onClick={onBack}
+            >
+              <RotateCcw className="size-3" />
+              <span>Recommencer</span>
+            </Button>
+          </div>
+        </div>
+
+        {hasAutoMergedExactDuplicates ? (
+          <p className="text-[11px] text-muted-foreground">
+            Les doublons exacts détectés plusieurs fois dans ce planning ont été
+            regroupés automatiquement (badge ×N).
+          </p>
+        ) : null}
+      </div>
+
+      {/* Bannière fallback IA éventuelle */}
+      {fallbackNotice ? (
+        <div className="flex items-start gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-900 dark:text-amber-200">
+          <AlertCircle className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+          <span>{fallbackNotice}</span>
+        </div>
+      ) : null}
+
+      {/* Section 1 : Doublons à trancher */}
+      {conflicts.length > 0 ? (
+        <section
+          ref={conflictSectionRef}
+          aria-label="Doublons à trancher"
+          className="flex flex-col gap-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-fraunces text-base font-bold text-ink">
+              Doublons à trancher ({conflicts.length - unresolvedCount}/
+              {conflicts.length})
+            </h3>
+            {unresolvedCount > 0 ? (
+              <span className="rounded-full border border-amber-500/35 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+                {unresolvedCount} restant{unresolvedCount > 1 ? "s" : ""}
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 rounded-full border border-primary/25 bg-primary/10 px-2.5 py-0.5 text-[11px] font-semibold text-primary">
+                <Check className="size-3" />
+                <span>Tous tranchés</span>
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-col gap-3">
+            {conflicts.map((conflict) => {
+              if (conflict.kind === "catalog") {
+                const incoming = itemsById.get(conflict.itemId)
+                if (!incoming) return null
+                const rawDecision = decisions[conflict.key]
+                const selected = isCatalogDecision(rawDecision)
+                  ? rawDecision
+                  : undefined
+
+                return (
+                  <div
+                    key={conflict.key}
+                    ref={(node) => {
+                      conflictCardRefs.current[conflict.key] = node
+                    }}
+                  >
+                    <DuplicateConflictCard<CatalogDecision>
+                      contextLabel="Doublon avec votre carnet"
+                      leftLabel="Dans votre carnet"
+                      leftTitle={conflict.existingMeal.name}
+                      leftIngredients={conflict.existingMeal.ingredients}
+                      rightLabel="Dans ce scan"
+                      rightTitle={incoming.title}
+                      rightIngredients={incoming.ingredients}
+                      selected={selected}
+                      onSelect={(value) =>
+                        setDecisions((prev) => ({
+                          ...prev,
+                          [conflict.key]: value,
+                        }))
+                      }
+                      options={[
+                        {
+                          value: "keep_existing",
+                          label: "Même plat, garder l'existant",
+                          icon: (
+                            <ShieldCheck className="size-4 text-primary" />
+                          ),
+                        },
+                        {
+                          value: "replace_existing",
+                          label: "Même plat, remplacer la recette",
+                          icon: <RefreshCw className="size-4 text-primary" />,
+                        },
+                        {
+                          value: "keep_both",
+                          label: "Plats différents, garder les deux",
+                          icon: (
+                            <Copy className="size-4 text-muted-foreground" />
+                          ),
+                        },
+                      ]}
+                    />
+                  </div>
+                )
+              }
+
+              const first = itemsById.get(conflict.firstItemId)
+              const second = itemsById.get(conflict.secondItemId)
+              if (!first || !second) return null
+              const rawDecision = decisions[conflict.key]
+              const selected = isIntraScanDecision(rawDecision)
+                ? rawDecision
+                : undefined
+
+              return (
+                <div
+                  key={conflict.key}
+                  ref={(node) => {
+                    conflictCardRefs.current[conflict.key] = node
+                  }}
+                >
+                  <DuplicateConflictCard<IntraScanDecision>
+                    contextLabel="Doublon dans ce scan"
+                    leftLabel="1er plat détecté"
+                    leftTitle={first.title}
+                    leftIngredients={first.ingredients}
+                    rightLabel="2e plat détecté"
+                    rightTitle={second.title}
+                    rightIngredients={second.ingredients}
+                    selected={selected}
+                    onSelect={(value) =>
+                      setDecisions((prev) => ({
+                        ...prev,
+                        [conflict.key]: value,
+                      }))
+                    }
+                    options={[
+                      {
+                        value: "keep_first",
+                        label: `Même plat, garder « ${first.title} »`,
+                        icon: <ShieldCheck className="size-4 text-primary" />,
+                      },
+                      {
+                        value: "replace_with_second",
+                        label: `Même plat, remplacer par « ${second.title} »`,
+                        icon: <RefreshCw className="size-4 text-primary" />,
+                      },
+                      {
+                        value: "keep_both",
+                        label: "Plats différents, garder les deux",
+                        icon: (
+                          <Copy className="size-4 text-muted-foreground" />
+                        ),
+                      },
+                    ]}
+                  />
+                </div>
+              )
+            })}
+          </div>
+        </section>
+      ) : null}
+
+      {/* Section 2 : Idées & recettes basiques */}
+      <section aria-label="Idées et recettes basiques" className="flex flex-col gap-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="font-fraunces text-base font-bold text-ink">
+            Idées &amp; recettes basiques
+          </h3>
+          <span className="text-[11px] text-muted-foreground">
+            Titres et ingrédients modifiables avant enregistrement
+          </span>
+        </div>
+
+        <div className="flex flex-col gap-2.5">
+          {renderBlocks.map((block) => {
+            if (block.kind === "single") {
+              return renderItemRow(block.item)
+            }
+
+            const groupIds = block.items.map((entry) => entry.id)
+            return (
+              <div
+                key={`group-${block.groupId}`}
+                className="flex flex-col gap-2 rounded-2xl border border-line/80 bg-bg/80 p-2.5 sm:p-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                  <span className="min-w-0 break-words text-xs font-medium text-muted-foreground">
+                    Ligne papier :{" "}
+                    <strong className="font-semibold text-ink">
+                      « {block.groupLabel} »
+                    </strong>
+                  </span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="tap-press min-h-9 shrink-0 gap-1.5 rounded-lg border-primary/30 bg-primary/10 px-2.5 text-xs font-semibold text-primary hover:bg-primary/15"
+                    onClick={() => handleReunite(groupIds)}
+                  >
+                    <Link2 className="size-3.5" />
+                    <span>Réunir en 1 plat</span>
+                  </Button>
+                </div>
+
+                <div className="flex flex-col gap-2">
+                  {block.items.map((groupItem) => renderItemRow(groupItem))}
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      </section>
+
+      {/* Éditeur pliable du texte OCR brut */}
+      {transcribedText && onReExtractText ? (
+        <div className="rounded-xl border border-line bg-bg/60 p-3 text-xs">
+          <button
+            type="button"
+            onClick={() => setShowTranscribedText((prev) => !prev)}
+            className="flex min-h-9 w-full items-center justify-between gap-2 text-left text-xs font-medium text-ink hover:underline"
+          >
+            <span className="flex items-center gap-1.5">
+              <Pencil className="size-3.5 text-muted-foreground" />
+              <span>
+                {showTranscribedText
+                  ? "Masquer le texte retranscrit"
+                  : "Corriger le texte brut reconnu (OCR)"}
+              </span>
+            </span>
+            {showTranscribedText ? (
+              <ChevronUp className="size-4 text-muted-foreground" />
+            ) : (
+              <ChevronDown className="size-4 text-muted-foreground" />
+            )}
+          </button>
+
+          {showTranscribedText ? (
+            <div className="mt-2.5 flex flex-col gap-2">
+              <Textarea
+                value={editableTranscribedText}
+                onChange={(e) => setDraftTranscribedText(e.target.value)}
+                rows={4}
+                className="bg-surface font-mono text-xs"
+                disabled={isReExtracting}
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="min-h-10 w-fit gap-1.5 rounded-lg bg-surface text-xs"
+                disabled={isReExtracting || !editableTranscribedText.trim()}
+                onClick={async () => {
+                  await onReExtractText(editableTranscribedText)
+                  setDraftTranscribedText(null)
+                }}
+              >
+                {isReExtracting ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : (
+                  <RotateCcw className="size-3.5" />
+                )}
+                <span>Ré-extraire depuis le texte corrigé</span>
+              </Button>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {/* Pied de page collant */}
+      <div className="sticky bottom-0 z-10 -mx-1 flex flex-col gap-2.5 border-t border-line bg-surface/95 px-1 pt-3 pb-1 backdrop-blur-xs">
+        {unresolvedCount > 0 ? (
+          <button
+            type="button"
+            onClick={scrollToFirstUnresolved}
+            className="tap-press flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/15 px-3 py-2 text-xs font-semibold text-amber-900 transition-colors hover:bg-amber-500/20 dark:text-amber-200"
+          >
+            <AlertCircle className="size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+            <span>
+              Tranchez les {unresolvedCount} doublon
+              {unresolvedCount > 1 ? "s" : ""} avant d&apos;enregistrer
+            </span>
+          </button>
+        ) : (
+          <p className="text-center text-xs text-muted-foreground sm:text-left">
+            {summaryParts.length > 0
+              ? `Prêt à enregistrer : ${summaryParts.join(" · ")}`
+              : "Aucun plat sélectionné à enregistrer."}
+          </p>
+        )}
+
+        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <Button
+            type="button"
+            variant="outline"
+            className="min-h-11 rounded-xl"
+            onClick={onBack}
+            disabled={isCommitting}
+          >
+            Retour
+          </Button>
+          <Button
+            type="button"
+            className="min-h-11 gap-2 rounded-xl"
+            onClick={handleCommit}
+            disabled={
+              unresolvedCount > 0 || isCommitting || totalToPersist === 0
+            }
+          >
+            {isCommitting ? (
+              <Loader2 className="size-4 animate-spin" />
+            ) : (
+              <Check className="size-4" />
+            )}
+            <span>Enregistrer dans mes idées</span>
+          </Button>
+        </div>
+      </div>
+    </div>
+  )
+}

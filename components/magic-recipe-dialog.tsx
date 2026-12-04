@@ -3,19 +3,12 @@
 import { useRef, useState, useTransition } from "react"
 import {
   Camera,
-  Check,
-  ChevronDown,
-  ChevronUp,
   Image as ImageIcon,
   Layers,
   Loader2,
-  Pencil,
-  Plus,
-  RotateCcw,
   Sparkles,
   TextQuote,
   Trash2,
-  X,
 } from "lucide-react"
 import { toast } from "sonner"
 import {
@@ -28,35 +21,132 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
-import { extractRecipeAction } from "@/lib/actions/ai"
+import { ImportReviewPanel } from "@/components/import-review-panel"
+import {
+  extractRecipeAction,
+  generateBasicRecipesAction,
+} from "@/lib/actions/ai"
 import { scanImageClient } from "@/lib/ai/client-scan"
-import { batchCreateMealsAction, upsertMeal } from "@/lib/actions/meals"
-import { findSimilarMeal } from "@/lib/domain/meal-similarity"
-import { MealMergeDialog, type MealMergeOption, type MealMergeCandidate } from "@/components/meal-merge-dialog"
 import {
   extractMealsFromText,
   type ExtractedRecipe,
-  type ExtractedIngredient,
-  type ExtractedMealBatch,
 } from "@/lib/ai/recipe-extractor"
+import type { GeneratedDishRecipe } from "@/lib/ai/recipe-generator"
+import {
+  createReviewDraftItems,
+  type ReviewDraftItem,
+  type ReviewRecipeInput,
+} from "@/lib/domain/import-review"
 import type { MealWithIngredients } from "@/lib/domain/meals"
 import { actionErrorMessage } from "@/lib/errors"
+import { normalizeName } from "@/lib/ingredients"
 import { optimizeImageForOcr } from "@/lib/images/optimize"
 import { cn } from "@/lib/utils"
+
+function findGeneratedRecipe(
+  recipes: Record<string, GeneratedDishRecipe>,
+  title: string
+): GeneratedDishRecipe | undefined {
+  if (title in recipes) return recipes[title]
+  const trimmed = title.trim()
+  if (trimmed in recipes) return recipes[trimmed]
+  const norm = normalizeName(trimmed)
+  if (!norm) return undefined
+  for (const [key, value] of Object.entries(recipes)) {
+    if (normalizeName(key) === norm || normalizeName(value.dish) === norm) {
+      return value
+    }
+  }
+  return undefined
+}
+
+async function enrichMealsWithBasicRecipes(
+  meals: readonly ExtractedRecipe[]
+): Promise<{
+  items: ReviewDraftItem[]
+  fallbackNotice: string | null
+}> {
+  const dishTitles: string[] = []
+  const seenNormalized = new Set<string>()
+
+  for (const meal of meals) {
+    if (meal.recipeSource === "extracted") continue
+    const title = meal.title.trim()
+    if (!title) continue
+    const norm = normalizeName(title)
+    if (norm && seenNormalized.has(norm)) continue
+    if (norm) seenNormalized.add(norm)
+    dishTitles.push(title)
+  }
+
+  let recipesMap: Record<string, GeneratedDishRecipe> = {}
+  let fallbackNotice: string | null = null
+
+  if (dishTitles.length > 0) {
+    try {
+      const res = await generateBasicRecipesAction(dishTitles)
+      recipesMap = res.recipes
+      if (res.provider === "fallback") {
+        fallbackNotice =
+          "L'IA est temporairement indisponible : des recettes basiques locales ont été appliquées. Vous pouvez les modifier ou les régénérer plat par plat."
+      }
+    } catch {
+      fallbackNotice =
+        "Impossible de joindre l'IA pour générer les recettes basiques : les recettes locales par défaut ont été conservées."
+    }
+  }
+
+  const inputs: ReviewRecipeInput[] = meals.map((meal) => {
+    if (meal.recipeSource === "extracted") {
+      return {
+        title: meal.title,
+        detailedIngredients: meal.detailedIngredients,
+        recipeSource: "extracted",
+        sourceGroupId: meal.sourceGroupId,
+        sourceGroupLabel: meal.sourceGroupLabel,
+        occurrences: meal.occurrences,
+      }
+    }
+
+    const generated = findGeneratedRecipe(recipesMap, meal.title)
+    if (generated && generated.ingredients.length > 0) {
+      return {
+        title: meal.title,
+        detailedIngredients: generated.ingredients,
+        recipeSource: generated.recipeSource,
+        sourceGroupId: meal.sourceGroupId,
+        sourceGroupLabel: meal.sourceGroupLabel,
+        occurrences: meal.occurrences,
+      }
+    }
+
+    return {
+      title: meal.title,
+      detailedIngredients: meal.detailedIngredients,
+      isDefaultRecipe: meal.isDefaultRecipe,
+      recipeSource: meal.recipeSource,
+      sourceGroupId: meal.sourceGroupId,
+      sourceGroupLabel: meal.sourceGroupLabel,
+      occurrences: meal.occurrences,
+    }
+  })
+
+  return {
+    items: createReviewDraftItems(inputs),
+    fallbackNotice,
+  }
+}
 
 export function MagicRecipeDialog({
   open: controlledOpen,
   onOpenChange: controlledOnOpenChange,
-  onRecipeExtracted,
   onBatchImported,
-  existingMeals,
+  existingMeals = [],
   trigger,
 }: {
   open?: boolean
   onOpenChange?: (open: boolean) => void
-  onRecipeExtracted?: (recipe: ExtractedRecipe) => void
   onBatchImported?: (meals: MealWithIngredients[]) => void
   existingMeals?: MealWithIngredients[]
   trigger?: React.ReactNode
@@ -69,49 +159,35 @@ export function MagicRecipeDialog({
     controlledOnOpenChange?.(next)
   }
 
-  type ConflictItem = {
-    existing: MealWithIngredients
-    incoming: MealMergeCandidate
-  }
-  const [conflictQueue, setConflictQueue] = useState<ConflictItem[]>([])
-  const [currentConflict, setCurrentConflict] = useState<ConflictItem | null>(null)
-  const [nonConflictPayload, setNonConflictPayload] = useState<
-    { name: string; ingredientNames: { name: string; quantity?: string }[] }[]
-  >([])
-  const [accumulatedCreated, setAccumulatedCreated] = useState<MealWithIngredients[]>([])
-  const [tab, setTab] = useState<"text" | "photo">("text")
+  const [tab, setTab] = useState<"photo" | "text">("photo")
   const [textContent, setTextContent] = useState("")
-  // Photo state
   const [photoFile, setPhotoFile] = useState<File | null>(null)
   const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null)
   const [transcribedText, setTranscribedText] = useState("")
-  const [showTranscribedText, setShowTranscribedText] = useState(false)
 
-  // Aperçu du lot extrait (plat unique ou liste/planning)
-  const [previewBatch, setPreviewBatch] = useState<ExtractedMealBatch | null>(null)
-  const [selectedIndices, setSelectedIndices] = useState<Set<number>>(new Set())
-  const [expandedIndices, setExpandedIndices] = useState<Set<number>>(new Set())
-  const [batchNewIng, setBatchNewIng] = useState<Record<number, { name: string; qty: string }>>({})
-  const [isSaving, setIsSaving] = useState(false)
+  // Étape 2 : Revue des idées détectées
+  const [reviewItems, setReviewItems] = useState<ReviewDraftItem[] | null>(null)
+  const [fallbackNotice, setFallbackNotice] = useState<string | null>(null)
+  const [isReExtracting, setIsReExtracting] = useState(false)
 
   const [isPending, startTransition] = useTransition()
   const [scanStatus, setScanStatus] = useState<string | null>(null)
   const cameraInputRef = useRef<HTMLInputElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
+  const isReviewStep = reviewItems !== null
+
   function resetAll() {
-    setTab("text")
+    setTab("photo")
     setTextContent("")
     setPhotoFile(null)
     if (photoPreviewUrl) URL.revokeObjectURL(photoPreviewUrl)
     setPhotoPreviewUrl(null)
     setTranscribedText("")
-    setShowTranscribedText(false)
-    setPreviewBatch(null)
-    setSelectedIndices(new Set())
-    setExpandedIndices(new Set())
-    setBatchNewIng({})
-    setIsSaving(false)
+    setReviewItems(null)
+    setFallbackNotice(null)
+    setIsReExtracting(false)
+    setScanStatus(null)
   }
 
   async function handleFileSelected(file: File | undefined) {
@@ -125,12 +201,9 @@ export function MagicRecipeDialog({
     const url = URL.createObjectURL(optimized)
     setPhotoFile(optimized)
     setPhotoPreviewUrl(url)
-    setPreviewBatch(null)
-    setSelectedIndices(new Set())
-    setExpandedIndices(new Set())
-    setBatchNewIng({})
+    setReviewItems(null)
+    setFallbackNotice(null)
     setTranscribedText("")
-    setShowTranscribedText(false)
   }
 
   function handleExtract() {
@@ -142,19 +215,23 @@ export function MagicRecipeDialog({
 
       startTransition(async () => {
         try {
-          setScanStatus("Analyse de la photo...")
+          setScanStatus("1/2 Lecture du planning...")
           const formData = new FormData()
           formData.append("image", photoFile)
           formData.append("importMode", "planning")
           const result = await scanImageClient(formData, (percent, label) => {
-            setScanStatus(`${label} (${percent}%)`)
+            setScanStatus(`1/2 ${label} (${percent}%)`)
           })
+
           setTranscribedText(result.transcribedText)
-          setPreviewBatch(result.result)
-          setSelectedIndices(new Set(result.result.meals.map((_, i) => i)))
-          setExpandedIndices(new Set())
+          setScanStatus("2/2 Génération des recettes basiques...")
+          const enriched = await enrichMealsWithBasicRecipes(
+            result.result.meals
+          )
+          setReviewItems(enriched.items)
+          setFallbackNotice(enriched.fallbackNotice)
           toast.success(
-            `${result.result.meals.length} plat${result.result.meals.length > 1 ? "s" : ""} identifié${result.result.meals.length > 1 ? "s" : ""}`
+            `${enriched.items.length} idée${enriched.items.length > 1 ? "s" : ""} détectée${enriched.items.length > 1 ? "s" : ""}`
           )
         } catch (err) {
           toast.error(actionErrorMessage(err))
@@ -173,236 +250,54 @@ export function MagicRecipeDialog({
 
     startTransition(async () => {
       try {
+        setScanStatus("1/2 Lecture de votre liste...")
         const batch = await extractRecipeAction({
           mode: "text",
           content,
           importMode: "planning",
         })
-        setPreviewBatch(batch)
-        setSelectedIndices(new Set(batch.meals.map((_, i) => i)))
-        setExpandedIndices(new Set())
+        setScanStatus("2/2 Génération des recettes basiques...")
+        const enriched = await enrichMealsWithBasicRecipes(batch.meals)
+        setReviewItems(enriched.items)
+        setFallbackNotice(enriched.fallbackNotice)
         toast.success(
-          `${batch.meals.length} plat${batch.meals.length > 1 ? "s" : ""} identifié${batch.meals.length > 1 ? "s" : ""}`
+          `${enriched.items.length} idée${enriched.items.length > 1 ? "s" : ""} détectée${enriched.items.length > 1 ? "s" : ""}`
         )
       } catch (err) {
         toast.error(actionErrorMessage(err))
+      } finally {
+        setScanStatus(null)
       }
     })
   }
 
-  function handleReExtractFromTranscribedText() {
-    if (!transcribedText.trim()) return
-    const batch = extractMealsFromText(transcribedText, "image", "list")
-    setPreviewBatch(batch)
-    setSelectedIndices(new Set(batch.meals.map((_, i) => i)))
-    setExpandedIndices(new Set())
-    toast.success(
-      `Planning ré-extrait : ${batch.meals.length} plat${batch.meals.length > 1 ? "s" : ""} identifié${batch.meals.length > 1 ? "s" : ""}`
-    )
-  }
-
-  function toggleSelected(idx: number) {
-    setSelectedIndices((prev) => {
-      const next = new Set(prev)
-      if (next.has(idx)) next.delete(idx)
-      else next.add(idx)
-      return next
-    })
-  }
-
-  function selectAll() {
-    if (!previewBatch) return
-    setSelectedIndices(new Set(previewBatch.meals.map((_, i) => i)))
-  }
-
-  function deselectAll() {
-    setSelectedIndices(new Set())
-  }
-
-  function toggleExpanded(idx: number) {
-    setExpandedIndices((prev) => {
-      const next = new Set(prev)
-      if (next.has(idx)) next.delete(idx)
-      else next.add(idx)
-      return next
-    })
-  }
-
-  function updateBatchMealTitle(mealIdx: number, title: string) {
-    if (!previewBatch) return
-    const updated = [...previewBatch.meals]
-    updated[mealIdx] = { ...updated[mealIdx], title }
-    setPreviewBatch({ ...previewBatch, meals: updated })
-  }
-
-  function updateBatchIngredient(
-    mealIdx: number,
-    ingIdx: number,
-    patch: Partial<ExtractedIngredient>
-  ) {
-    if (!previewBatch) return
-    const meal = previewBatch.meals[mealIdx]
-    const updatedDetailed = [...meal.detailedIngredients]
-    updatedDetailed[ingIdx] = { ...updatedDetailed[ingIdx], ...patch }
-    const updatedMeals = [...previewBatch.meals]
-    updatedMeals[mealIdx] = {
-      ...meal,
-      detailedIngredients: updatedDetailed,
-      ingredients: updatedDetailed.map((i) => i.name),
-    }
-    setPreviewBatch({ ...previewBatch, meals: updatedMeals })
-  }
-
-  function removeBatchIngredient(mealIdx: number, ingIdx: number) {
-    if (!previewBatch) return
-    const meal = previewBatch.meals[mealIdx]
-    const updatedDetailed = meal.detailedIngredients.filter((_, i) => i !== ingIdx)
-    const updatedMeals = [...previewBatch.meals]
-    updatedMeals[mealIdx] = {
-      ...meal,
-      detailedIngredients: updatedDetailed,
-      ingredients: updatedDetailed.map((i) => i.name),
-    }
-    setPreviewBatch({ ...previewBatch, meals: updatedMeals })
-  }
-
-  function addBatchIngredient(mealIdx: number) {
-    const current = batchNewIng[mealIdx]
-    if (!previewBatch || !current?.name?.trim()) return
-    const meal = previewBatch.meals[mealIdx]
-    const newEntry: ExtractedIngredient = {
-      name: current.name.trim(),
-      quantity: current.qty.trim() || undefined,
-      raw: `${current.qty.trim()} ${current.name.trim()}`.trim(),
-    }
-    const updatedDetailed = [...meal.detailedIngredients, newEntry]
-    const updatedMeals = [...previewBatch.meals]
-    updatedMeals[mealIdx] = {
-      ...meal,
-      detailedIngredients: updatedDetailed,
-      ingredients: updatedDetailed.map((i) => i.name),
-    }
-    setPreviewBatch({ ...previewBatch, meals: updatedMeals })
-    setBatchNewIng((prev) => ({ ...prev, [mealIdx]: { name: "", qty: "" } }))
-  }
-
-  function handleUseSingleMealFromBatch(mealIdx: number) {
-    if (!previewBatch || !previewBatch.meals[mealIdx] || !onRecipeExtracted) return
-    const meal = previewBatch.meals[mealIdx]
-    onRecipeExtracted(meal)
-    toast.success(`Plat « ${meal.title} » sélectionné pour le formulaire`)
-    setOpen(false)
-    resetAll()
-  }
-
-  async function finalizeBatchImport(
-    payloadToCreate: { name: string; ingredientNames: { name: string; quantity?: string }[] }[],
-    alreadyResolved: MealWithIngredients[] = []
-  ) {
-    setIsSaving(true)
+  async function handleReExtractText(correctedText: string) {
+    const trimmed = correctedText.trim()
+    if (!trimmed) return
+    setIsReExtracting(true)
     try {
-      let newlyCreated: MealWithIngredients[] = []
-      if (payloadToCreate.length > 0) {
-        newlyCreated = await batchCreateMealsAction(payloadToCreate)
+      const batch = extractMealsFromText(trimmed, "image", "list", {
+        splitCompoundDishes: true,
+      })
+      if (batch.meals.length === 0) {
+        toast.error("Aucun plat détecté dans le texte corrigé.")
+        return
       }
-      const allImported = [...alreadyResolved, ...newlyCreated]
-      if (allImported.length > 0) {
-        onBatchImported?.(allImported)
-        toast.success(
-          `${allImported.length} plat${allImported.length > 1 ? "s" : ""} enregistré${allImported.length > 1 ? "s" : ""} dans vos idées !`
-        )
-      }
-      setOpen(false)
-      resetAll()
+      const enriched = await enrichMealsWithBasicRecipes(batch.meals)
+      setTranscribedText(trimmed)
+      setReviewItems(enriched.items)
+      setFallbackNotice(enriched.fallbackNotice)
+      toast.success(
+        `Planning ré-extrait : ${enriched.items.length} idée${enriched.items.length > 1 ? "s" : ""} détectée${enriched.items.length > 1 ? "s" : ""}`
+      )
     } catch (err) {
       toast.error(actionErrorMessage(err))
     } finally {
-      setIsSaving(false)
+      setIsReExtracting(false)
     }
-  }
-
-  async function handleResolveConflict(action: MealMergeOption) {
-    if (!currentConflict) return
-    const { existing, incoming } = currentConflict
-    const currentResolved = [...accumulatedCreated]
-    const currentPending = [...nonConflictPayload]
-
-    if (action === "update_existing") {
-      try {
-        const updated = await upsertMeal({
-          id: existing.id,
-          name: existing.name,
-          ingredientNames: incoming.ingredientNames,
-        })
-        currentResolved.push(updated)
-        setAccumulatedCreated(currentResolved)
-      } catch (err) {
-        toast.error(actionErrorMessage(err))
-      }
-    } else if (action === "keep_both") {
-      currentPending.push({
-        name: incoming.name,
-        ingredientNames: incoming.ingredientNames.map((i) => ({
-          name: i.name,
-          quantity: i.quantity || undefined,
-        })),
-      })
-      setNonConflictPayload(currentPending)
-    }
-
-    if (conflictQueue.length > 0) {
-      setCurrentConflict(conflictQueue[0])
-      setConflictQueue((prev) => prev.slice(1))
-    } else {
-      setCurrentConflict(null)
-      await finalizeBatchImport(currentPending, currentResolved)
-    }
-  }
-
-  async function handleConfirmBatchImport() {
-    if (!previewBatch) return
-    const selectedMeals = previewBatch.meals.filter((_, idx) => selectedIndices.has(idx))
-    if (selectedMeals.length === 0) {
-      toast.error("Veuillez sélectionner au moins un plat à importer.")
-      return
-    }
-
-    const fullPayload = selectedMeals.map((m) => ({
-      name: m.title.trim() || "Plat sans nom",
-      ingredientNames: m.detailedIngredients.map((ing) => ({
-        name: ing.name,
-        quantity: ing.quantity,
-      })),
-    }))
-
-    // Vérifier les doublons avec existingMeals
-    if (existingMeals && existingMeals.length > 0) {
-      const conflicts: ConflictItem[] = []
-      const nonConflicts: typeof fullPayload = []
-
-      for (const item of fullPayload) {
-        const similar = findSimilarMeal(item.name, existingMeals)
-        if (similar) {
-          conflicts.push({ existing: similar, incoming: item })
-        } else {
-          nonConflicts.push(item)
-        }
-      }
-
-      if (conflicts.length > 0) {
-        setNonConflictPayload(nonConflicts)
-        setAccumulatedCreated([])
-        setConflictQueue(conflicts.slice(1))
-        setCurrentConflict(conflicts[0])
-        return
-      }
-    }
-
-    await finalizeBatchImport(fullPayload)
   }
 
   return (
-    <>
     <Dialog
       open={open}
       onOpenChange={(next) => {
@@ -418,86 +313,78 @@ export function MagicRecipeDialog({
             type="button"
             variant="outline"
             size="sm"
-            className="tap-press min-h-10 gap-1.5 rounded-xl border-primary/30 bg-primary/10 text-xs font-semibold text-primary hover:bg-primary/20 shadow-2xs transition-all sm:min-h-11 sm:text-sm"
+            className="tap-press min-h-11 gap-1.5 rounded-xl border-primary/30 bg-primary/10 text-xs font-semibold text-primary shadow-2xs transition-all hover:bg-primary/20 sm:text-sm"
           >
-            <Sparkles className="size-4 text-primary" />
-            <span>Import magique</span>
+            <Camera className="size-4 text-primary" />
+            <span>Scanner un planning</span>
           </Button>
         </DialogTrigger>
       ) : null}
 
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
+      <DialogContent
+        className={cn(
+          "max-h-[90vh] overflow-y-auto overflow-x-hidden",
+          isReviewStep ? "sm:max-w-2xl" : "sm:max-w-xl"
+        )}
+      >
         <DialogHeader>
-          <div className="flex items-center gap-2">
-            <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-              <Layers className="size-4" />
+          <div className="flex items-center gap-2.5">
+            <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+              {isReviewStep ? (
+                <Layers className="size-4" />
+              ) : (
+                <Camera className="size-4" />
+              )}
             </div>
-            <div>
-              <DialogTitle className="font-fraunces text-lg">
-                {previewBatch
-                  ? `${previewBatch.meals.length} plat${previewBatch.meals.length > 1 ? "s" : ""} identifié${previewBatch.meals.length > 1 ? "s" : ""}`
-                  : "Import magique de plats & idées"}
+            <div className="min-w-0">
+              <DialogTitle className="font-fraunces text-lg text-ink">
+                {isReviewStep
+                  ? "Revue des idées détectées"
+                  : "Scanner un planning papier"}
               </DialogTitle>
               <DialogDescription className="text-xs text-muted-foreground">
-                {previewBatch
-                  ? "Une recette ou des ingrédients par défaut ont été attribués. Ajustez-les avant d'importer."
-                  : "Photographiez ou collez une liste de plats, des idées en vrac, une recette ou un planning complet."}
+                {isReviewStep
+                  ? "Vérifiez vos idées, ajustez les recettes basiques générées et tranchez les doublons avant d'enregistrer dans votre carnet."
+                  : "Importez un planning papier ou une liste de repas dans votre carnet d'idées, avec recettes basiques modifiables et gestion des doublons."}
               </DialogDescription>
             </div>
           </div>
         </DialogHeader>
 
-        {/* Étape 1 : Saisie de la source (si aucune prévisualisation active) */}
-        {!previewBatch ? (
+        {!isReviewStep ? (
           <>
-            {/* Onglets Texte vs Photo */}
+            {/* Onglets Photo de planning (défaut) vs Texte / Liste */}
             <div className="grid grid-cols-2 rounded-xl bg-muted/60 p-1 text-xs font-medium">
               <button
                 type="button"
                 className={cn(
-                  "flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 transition-all",
-                  tab === "text"
-                    ? "bg-card text-ink shadow-xs font-semibold"
-                    : "text-muted-foreground hover:text-ink"
-                )}
-                onClick={() => setTab("text")}
-              >
-                <TextQuote className="size-3.5" />
-                <span>Texte / Dictée</span>
-              </button>
-              <button
-                type="button"
-                className={cn(
-                  "flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 transition-all",
+                  "flex min-h-10 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 transition-all",
                   tab === "photo"
-                    ? "bg-card text-ink shadow-xs font-semibold"
+                    ? "bg-surface font-semibold text-ink shadow-xs"
                     : "text-muted-foreground hover:text-ink"
                 )}
                 onClick={() => setTab("photo")}
               >
                 <Camera className="size-3.5" />
-                <span>Photo (OCR)</span>
+                <span>Photo de planning</span>
+              </button>
+              <button
+                type="button"
+                className={cn(
+                  "flex min-h-10 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 transition-all",
+                  tab === "text"
+                    ? "bg-surface font-semibold text-ink shadow-xs"
+                    : "text-muted-foreground hover:text-ink"
+                )}
+                onClick={() => setTab("text")}
+              >
+                <TextQuote className="size-3.5" />
+                <span>Texte / Liste</span>
               </button>
             </div>
 
-            {tab === "text" ? (
-              <div className="flex flex-col gap-2">
-                <Textarea
-                  value={textContent}
-                  onChange={(e) => setTextContent(e.target.value)}
-                  placeholder={`Collez ou dictez vos idées de repas (un planning, une liste de plats ou une recette)...\n\nExemples :\n• Liste d'idées de plats :\nLasagnes maison\nSalade de chèvre chaud\nQuiche aux poireaux\n\n• Planning :\nLundi midi : Poisson riz\nMardi soir : Pizza\n\n• Plats séparés par des virgules :\nPoulet rôti, Risotto, Tarte fine aux pommes`}
-                  rows={7}
-                  className="resize-none font-sans text-xs"
-                  disabled={isPending}
-                />
-                <p className="text-[11px] text-muted-foreground">
-                  💡 <strong>Astuce</strong> : Touchez l&apos;icône micro du clavier de votre smartphone pour dicter votre liste en 10 secondes !
-                </p>
-              </div>
-            ) : (
-              /* Onglet Photo / OCR */
+            {tab === "photo" ? (
               <div className="flex flex-col gap-3">
-                {/* Inputs de fichiers cachés */}
                 <input
                   ref={cameraInputRef}
                   type="file"
@@ -521,27 +408,27 @@ export function MagicRecipeDialog({
                 />
 
                 {photoPreviewUrl ? (
-                  <div className="relative flex flex-col items-center gap-2 rounded-xl border border-line bg-muted/30 p-3">
+                  <div className="relative flex flex-col items-center gap-2 rounded-xl border border-line bg-bg/60 p-3">
                     <img
                       src={photoPreviewUrl}
-                      alt="Aperçu de la recette"
+                      alt="Aperçu du planning"
                       className="max-h-52 w-auto rounded-lg object-contain shadow-xs"
                     />
-                    <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                      <span>{photoFile?.name}</span>
+                    <div className="flex max-w-full items-center gap-2 text-xs text-muted-foreground">
+                      <span className="truncate">{photoFile?.name}</span>
                       <span>·</span>
-                      <span>
+                      <span className="shrink-0">
                         {photoFile
                           ? `${Math.round(photoFile.size / 1024)} Ko`
                           : ""}
                       </span>
                     </div>
-                    <div className="mt-1 flex gap-2">
+                    <div className="mt-1 flex flex-wrap justify-center gap-2">
                       <Button
                         type="button"
                         variant="outline"
                         size="sm"
-                        className="h-8 text-xs"
+                        className="min-h-10 rounded-xl text-xs"
                         onClick={() => fileInputRef.current?.click()}
                         disabled={isPending}
                       >
@@ -551,10 +438,12 @@ export function MagicRecipeDialog({
                         type="button"
                         variant="ghost"
                         size="sm"
-                        className="h-8 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
+                        className="min-h-10 rounded-xl text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
                         onClick={() => {
                           setPhotoFile(null)
-                          if (photoPreviewUrl) URL.revokeObjectURL(photoPreviewUrl)
+                          if (photoPreviewUrl) {
+                            URL.revokeObjectURL(photoPreviewUrl)
+                          }
                           setPhotoPreviewUrl(null)
                         }}
                         disabled={isPending}
@@ -565,16 +454,17 @@ export function MagicRecipeDialog({
                     </div>
                   </div>
                 ) : (
-                  <div className="flex flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed border-line bg-muted/20 p-6 text-center">
+                  <div className="flex flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed border-line bg-bg/50 p-6 text-center">
                     <div className="flex size-12 items-center justify-center rounded-full bg-primary/10 text-primary">
                       <Camera className="size-6" />
                     </div>
                     <div>
                       <p className="text-sm font-medium text-ink">
-                        Photographiez votre recette
+                        Photographiez votre planning papier
                       </p>
-                      <p className="text-xs text-muted-foreground">
-                        Page de livre de cuisine, fiche recette ou note manuscrite.
+                      <p className="mt-0.5 text-xs text-muted-foreground">
+                        Semainier manuscrit, feuille sur le frigo ou liste de
+                        plats.
                       </p>
                     </div>
                     <div className="flex flex-wrap justify-center gap-2 pt-1">
@@ -582,7 +472,7 @@ export function MagicRecipeDialog({
                         type="button"
                         variant="default"
                         size="sm"
-                        className="gap-1.5"
+                        className="min-h-11 gap-1.5 rounded-xl"
                         onClick={() => cameraInputRef.current?.click()}
                       >
                         <Camera className="size-4" />
@@ -592,7 +482,7 @@ export function MagicRecipeDialog({
                         type="button"
                         variant="outline"
                         size="sm"
-                        className="gap-1.5"
+                        className="min-h-11 gap-1.5 rounded-xl"
                         onClick={() => fileInputRef.current?.click()}
                       >
                         <ImageIcon className="size-4" />
@@ -602,17 +492,32 @@ export function MagicRecipeDialog({
                   </div>
                 )}
                 <p className="text-[11px] text-muted-foreground">
-                  📷 <strong>Sur iPhone</strong> : le bouton « Prendre une photo » ouvre directement votre appareil photo dorsal.
+                  Sur smartphone, le bouton « Prendre une photo » ouvre
+                  directement l&apos;appareil photo.
                 </p>
-
-
+              </div>
+            ) : (
+              <div className="flex flex-col gap-2">
+                <Textarea
+                  value={textContent}
+                  onChange={(e) => setTextContent(e.target.value)}
+                  placeholder={`Collez ou dictez un planning ou une liste d'idées de plats...\n\nExemples :\nLundi midi : Haricots verts / Poisson\nLundi soir : Pizza maison\nMardi midi : Lasagnes\nMardi soir : Quiche aux poireaux`}
+                  rows={7}
+                  className="resize-none bg-surface font-sans text-xs"
+                  disabled={isPending}
+                />
+                <p className="text-[11px] text-muted-foreground">
+                  Astuce : vous pouvez aussi dicter votre liste au micro du
+                  clavier sur mobile.
+                </p>
               </div>
             )}
 
-            <DialogFooter className="gap-2 sm:gap-0">
+            <DialogFooter className="gap-2 sm:gap-2">
               <Button
                 type="button"
                 variant="outline"
+                className="min-h-11 rounded-xl"
                 onClick={() => setOpen(false)}
                 disabled={isPending}
               >
@@ -626,22 +531,25 @@ export function MagicRecipeDialog({
                   (tab === "text" && !textContent.trim()) ||
                   (tab === "photo" && !photoFile)
                 }
-                className="gap-2"
+                className="min-h-11 gap-2 rounded-xl"
               >
                 {isPending ? (
                   <>
                     <Loader2 className="size-4 animate-spin" />
                     <span>
-                      {tab === "photo"
-                        ? scanStatus || "Lecture de la photo..."
-                        : "Extraction des plats..."}
+                      {scanStatus ||
+                        (tab === "photo"
+                          ? "1/2 Lecture du planning..."
+                          : "Extraction des plats...")}
                     </span>
                   </>
                 ) : (
                   <>
                     <Sparkles className="size-4" />
                     <span>
-                      {tab === "photo" ? "Analyser la photo" : "Extraire les idées"}
+                      {tab === "photo"
+                        ? "Analyser le planning"
+                        : "Extraire les idées"}
                     </span>
                   </>
                 )}
@@ -649,333 +557,28 @@ export function MagicRecipeDialog({
             </DialogFooter>
           </>
         ) : (
-          /* Étape 2 : Aperçu et ajustement des plats du planning */
-          <div className="flex flex-col gap-4">
-            {/* Barre d'outils et statistiques de sélection */}
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line/60 bg-muted/40 p-2.5">
-              <div className="flex items-center gap-2">
-                <span className="inline-flex size-6 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">
-                  ✓
-                </span>
-                <span className="text-xs font-medium text-ink">
-                  {selectedIndices.size} sur {previewBatch.meals.length} plat{previewBatch.meals.length > 1 ? "s" : ""} sélectionné{selectedIndices.size > 1 ? "s" : ""}
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 px-2 text-xs text-muted-foreground hover:text-ink"
-                  onClick={selectAll}
-                >
-                  Tout sélectionner
-                </Button>
-                <span className="text-muted-foreground/40">|</span>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 px-2 text-xs text-muted-foreground hover:text-ink"
-                  onClick={deselectAll}
-                >
-                  Tout désélectionner
-                </Button>
-                <span className="text-muted-foreground/40">|</span>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 px-2 text-xs text-muted-foreground hover:text-ink"
-                  onClick={() => setPreviewBatch(null)}
-                >
-                  <RotateCcw className="mr-1 size-3" />
-                  Recommencer
-                </Button>
-              </div>
-            </div>
-
-            {/* Note d'information */}
-            <div className="flex items-center gap-2 rounded-lg border border-primary/20 bg-primary/5 p-2 text-xs text-primary">
-              <Sparkles className="size-3.5 shrink-0" />
-              <span>
-                Une recette par défaut a été automatiquement attribuée à chaque plat. Vous pouvez ajuster les ingrédients maintenant ou plus tard dans vos idées.
-              </span>
-            </div>
-
-            {/* Liste scrollable des cartes de plats */}
-            <div className="flex max-h-[50vh] flex-col gap-2.5 overflow-y-auto pr-1">
-              {previewBatch.meals.map((meal, mealIdx) => {
-                const isSelected = selectedIndices.has(mealIdx)
-                const isExpanded = expandedIndices.has(mealIdx)
-                const currentNew = batchNewIng[mealIdx] ?? { name: "", qty: "" }
-
-                return (
-                  <div
-                    key={mealIdx}
-                    className={cn(
-                      "flex flex-col rounded-xl border transition-all",
-                      isSelected
-                        ? "border-line bg-card shadow-xs"
-                        : "border-line/40 bg-muted/20 opacity-70"
-                    )}
-                  >
-                    {/* Ligne principale du plat */}
-                    <div className="flex items-center gap-2 p-2.5 sm:gap-3">
-                      {/* Checkbox de sélection */}
-                      <button
-                        type="button"
-                        onClick={() => toggleSelected(mealIdx)}
-                        aria-label={isSelected ? `Désélectionner ${meal.title}` : `Sélectionner ${meal.title}`}
-                        className={cn(
-                          "tap-press flex size-6 shrink-0 items-center justify-center rounded-md border transition-colors",
-                          isSelected
-                            ? "border-primary bg-primary text-primary-foreground"
-                            : "border-line bg-background text-transparent hover:border-line-hover"
-                        )}
-                      >
-                        <Check className="size-3.5 stroke-[3]" />
-                      </button>
-
-                      {/* Titre éditable */}
-                      <Input
-                        value={meal.title}
-                        onChange={(e) => updateBatchMealTitle(mealIdx, e.target.value)}
-                        placeholder="Nom du plat"
-                        className="h-8 min-w-0 flex-1 font-fraunces text-sm font-semibold"
-                      />
-
-                      {/* Badge type de recette */}
-                      <span
-                        className={cn(
-                          "hidden shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium sm:inline-flex",
-                          meal.isDefaultRecipe
-                            ? "bg-primary/10 text-primary"
-                            : "bg-muted text-muted-foreground"
-                        )}
-                      >
-                        {meal.isDefaultRecipe
-                          ? `Recette par défaut (${meal.detailedIngredients.length})`
-                          : `${meal.detailedIngredients.length} ingr.`}
-                      </span>
-
-                      {/* Option pour MealForm : Utiliser ce plat */}
-                      {onRecipeExtracted ? (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          className="h-8 shrink-0 px-2 text-xs text-primary hover:bg-primary/10 hover:text-primary"
-                          onClick={() => handleUseSingleMealFromBatch(mealIdx)}
-                          title="Utiliser ce plat pour le formulaire en cours"
-                        >
-                          Utiliser
-                        </Button>
-                      ) : null}
-
-                      {/* Bouton accordéon pour voir/modifier les ingrédients */}
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="h-8 shrink-0 gap-1 px-2 text-xs"
-                        onClick={() => toggleExpanded(mealIdx)}
-                        aria-label={isExpanded ? "Masquer les ingrédients" : "Voir les ingrédients"}
-                      >
-                        <span className="hidden sm:inline">
-                          {isExpanded ? "Masquer" : "Ingrédients"}
-                        </span>
-                        {isExpanded ? (
-                          <ChevronUp className="size-3.5" />
-                        ) : (
-                          <ChevronDown className="size-3.5" />
-                        )}
-                      </Button>
-                    </div>
-
-                    {/* Accordéon déroulé : Ingrédients du plat */}
-                    {isExpanded ? (
-                      <div className="border-t border-line/60 bg-surface/60 p-3 pt-2 text-xs">
-                        <div className="mb-2 flex items-center justify-between text-[11px] text-muted-foreground">
-                          <span>
-                            Ingrédients de la recette ({meal.detailedIngredients.length})
-                          </span>
-                          <span>Modifiables ci-dessous</span>
-                        </div>
-
-                        <div className="flex max-h-40 flex-col gap-1.5 overflow-y-auto pr-1">
-                          {meal.detailedIngredients.length === 0 ? (
-                            <p className="py-2 text-center text-xs text-muted-foreground">
-                              Aucun ingrédient. Ajoutez-en un ci-dessous.
-                            </p>
-                          ) : (
-                            meal.detailedIngredients.map((ing, ingIdx) => (
-                              <div
-                                key={ingIdx}
-                                className="flex items-center gap-1.5 rounded-md border border-line/50 bg-background px-2 py-1"
-                              >
-                                <Input
-                                  value={ing.quantity ?? ""}
-                                  placeholder="Qté"
-                                  onChange={(e) =>
-                                    updateBatchIngredient(mealIdx, ingIdx, {
-                                      quantity: e.target.value || undefined,
-                                    })
-                                  }
-                                  className="h-7 w-20 shrink-0 font-mono text-[11px]"
-                                />
-                                <Input
-                                  value={ing.name}
-                                  placeholder="Nom"
-                                  onChange={(e) =>
-                                    updateBatchIngredient(mealIdx, ingIdx, {
-                                      name: e.target.value,
-                                    })
-                                  }
-                                  className="h-7 min-w-0 flex-1 text-[11px]"
-                                />
-                                <button
-                                  type="button"
-                                  onClick={() => removeBatchIngredient(mealIdx, ingIdx)}
-                                  className="tap-press inline-flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                                >
-                                  <X className="size-3" />
-                                </button>
-                              </div>
-                            ))
-                          )}
-                        </div>
-
-                        {/* Ajout rapide d'ingrédient */}
-                        <div className="mt-2 flex items-center gap-1.5 pt-1">
-                          <Input
-                            value={currentNew.qty}
-                            onChange={(e) =>
-                              setBatchNewIng((prev) => ({
-                                ...prev,
-                                [mealIdx]: { ...currentNew, qty: e.target.value },
-                              }))
-                            }
-                            placeholder="Qté"
-                            className="h-7 w-20 shrink-0 text-[11px]"
-                          />
-                          <Input
-                            value={currentNew.name}
-                            onChange={(e) =>
-                              setBatchNewIng((prev) => ({
-                                ...prev,
-                                [mealIdx]: { ...currentNew, name: e.target.value },
-                              }))
-                            }
-                            placeholder="Ajouter un ingrédient..."
-                            className="h-7 min-w-0 flex-1 text-[11px]"
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter") {
-                                e.preventDefault()
-                                addBatchIngredient(mealIdx)
-                              }
-                            }}
-                          />
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            className="h-7 px-2 text-[11px]"
-                            onClick={() => addBatchIngredient(mealIdx)}
-                            disabled={!currentNew.name.trim()}
-                          >
-                            <Plus className="mr-1 size-3" />
-                            Ajouter
-                          </Button>
-                        </div>
-                      </div>
-                    ) : null}
-                  </div>
-                )
-              })}
-            </div>
-
-            {/* Volet texte transcrit éditable (si OCR photo) */}
-            {transcribedText ? (
-              <div className="rounded-lg border border-line bg-muted/30 p-2.5 text-xs">
-                <div className="flex items-center justify-between">
-                  <button
-                    type="button"
-                    onClick={() => setShowTranscribedText(!showTranscribedText)}
-                    className="flex items-center gap-1.5 text-xs font-medium text-ink hover:underline"
-                  >
-                    <Pencil className="size-3 text-muted-foreground" />
-                    <span>
-                      {showTranscribedText
-                        ? "Masquer le texte retranscrit"
-                        : "Corriger le texte brut reconnu (OCR)"}
-                    </span>
-                  </button>
-                </div>
-                {showTranscribedText ? (
-                  <div className="mt-2 flex flex-col gap-2">
-                    <Textarea
-                      value={transcribedText}
-                      onChange={(e) => setTranscribedText(e.target.value)}
-                      rows={4}
-                      className="font-mono text-xs"
-                    />
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="w-fit text-xs"
-                      onClick={handleReExtractFromTranscribedText}
-                    >
-                      <RotateCcw className="mr-1.5 size-3" />
-                      Ré-extraire depuis le texte corrigé
-                    </Button>
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
-
-            {/* Pied de page du mode liste */}
-            <DialogFooter className="gap-2 sm:gap-0">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setPreviewBatch(null)}
-                disabled={isSaving}
-              >
-                Retour
-              </Button>
-              <Button
-                type="button"
-                onClick={handleConfirmBatchImport}
-                disabled={selectedIndices.size === 0 || isSaving}
-                className="gap-2"
-              >
-                {isSaving ? (
-                  <Loader2 className="size-4 animate-spin" />
-                ) : (
-                  <Check className="size-4" />
-                )}
-                <span>
-                  Importer les {selectedIndices.size} plat{selectedIndices.size > 1 ? "s" : ""} sélectionné{selectedIndices.size > 1 ? "s" : ""}
-                </span>
-              </Button>
-            </DialogFooter>
-          </div>
+          <ImportReviewPanel
+            items={reviewItems}
+            existingMeals={existingMeals}
+            fallbackNotice={fallbackNotice}
+            transcribedText={transcribedText || undefined}
+            onItemsChange={setReviewItems}
+            onReExtractText={transcribedText ? handleReExtractText : undefined}
+            isReExtracting={isReExtracting}
+            onBack={() => {
+              setReviewItems(null)
+              setFallbackNotice(null)
+            }}
+            onCommitted={(meals) => {
+              if (meals.length > 0) {
+                onBatchImported?.(meals)
+              }
+              setOpen(false)
+              resetAll()
+            }}
+          />
         )}
       </DialogContent>
     </Dialog>
-
-    {/* Comparatif de fusion si plat similaire déjà existant */}
-    <MealMergeDialog
-      open={currentConflict !== null}
-      onOpenChange={(openNext) => {
-        if (!openNext) setCurrentConflict(null)
-      }}
-      existingMeal={currentConflict?.existing ?? null}
-      incomingMeal={currentConflict?.incoming ?? null}
-      onResolve={handleResolveConflict}
-    />
-  </>
   )
 }
