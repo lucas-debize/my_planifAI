@@ -674,3 +674,54 @@ export async function deleteAllMeals(
   if (error) throw new Error(error.message)
   return count ?? 0
 }
+
+export async function mergeMeals(
+  supabase: Client,
+  scope: MealScope,
+  input: { keepMealId: string; discardMealId: string }
+): Promise<{ keptMeal: MealWithIngredients; reassignedSlotsCount: number }> {
+  if (input.keepMealId === input.discardMealId) {
+    throw new Error("INVALID_MERGE")
+  }
+
+  const [keptMeal, discardMeal] = await Promise.all([
+    getMeal(supabase, scope, input.keepMealId),
+    getMeal(supabase, scope, input.discardMealId),
+  ])
+  if (!keptMeal || !discardMeal) {
+    throw new Error("MEAL_NOT_FOUND")
+  }
+
+  let slotsSelect = supabase
+    .from("plan_slots")
+    .select("id")
+    .eq("meal_id", input.discardMealId)
+  if (scope.type === "family") {
+    slotsSelect = slotsSelect.eq("family_id", scope.familyId)
+  } else {
+    slotsSelect = slotsSelect.eq("user_id", scope.userId).is("family_id", null)
+  }
+
+  const { data: slotsToReassign, error: slotsSelectError } = await slotsSelect
+  if (slotsSelectError) throw new Error(slotsSelectError.message)
+
+  const reassignedSlotsCount = (slotsToReassign ?? []).length
+
+  if (reassignedSlotsCount > 0) {
+    let slotsUpdate = supabase
+      .from("plan_slots")
+      .update({ meal_id: input.keepMealId })
+      .eq("meal_id", input.discardMealId)
+    if (scope.type === "family") {
+      slotsUpdate = slotsUpdate.eq("family_id", scope.familyId)
+    } else {
+      slotsUpdate = slotsUpdate.eq("user_id", scope.userId).is("family_id", null)
+    }
+    const { error: slotsUpdateError } = await slotsUpdate
+    if (slotsUpdateError) throw new Error(slotsUpdateError.message)
+  }
+
+  await deleteMeal(supabase, scope, input.discardMealId)
+
+  return { keptMeal, reassignedSlotsCount }
+}

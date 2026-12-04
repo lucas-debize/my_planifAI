@@ -6,12 +6,14 @@ import {
   getMeal as getMealDomain,
   listMeals as listMealsDomain,
   listPersonalMeals as listPersonalMealsDomain,
+  mergeMeals as mergeMealsDomain,
   upsertMeal as upsertMealDomain,
   copyMeal as copyMealDomain,
   type MealScope,
   type MealWithIngredients,
   type UpsertMealIngredientInput,
 } from "@/lib/domain/meals"
+import { displayName } from "@/lib/ingredients"
 import { requireScopedContext, revalidateApp } from "@/lib/actions/session"
 import { getCurrentIdentity } from "@/lib/accounts/identity"
 import { getMyFamily } from "@/lib/domain/families"
@@ -85,6 +87,79 @@ export async function batchCreateMealsAction(
 
   revalidateApp()
   return createdMeals
+}
+
+export async function commitReviewedIdeasAction(input: {
+  toCreate: { name: string; ingredientNames: UpsertMealIngredientInput[] }[]
+  toUpdate: {
+    id: string
+    name: string
+    ingredientNames: UpsertMealIngredientInput[]
+  }[]
+}): Promise<{
+  createdCount: number
+  updatedCount: number
+  meals: MealWithIngredients[]
+}> {
+  const { supabase, authUid, scope } = await requireScopedContext()
+  const mealScope = toMealScope(scope, authUid)
+
+  for (const item of input.toUpdate) {
+    const cleanName = displayName(item.name)
+    if (!item.id.trim() || !cleanName || cleanName.length > 80) {
+      throw new Error("NAME_REQUIRED")
+    }
+  }
+  for (const item of input.toCreate) {
+    const cleanName = displayName(item.name)
+    if (!cleanName || cleanName.length > 80) {
+      throw new Error("NAME_REQUIRED")
+    }
+  }
+
+  if (input.toCreate.length === 0 && input.toUpdate.length === 0) {
+    return { createdCount: 0, updatedCount: 0, meals: [] }
+  }
+
+  const meals: MealWithIngredients[] = []
+  for (const item of input.toUpdate) {
+    const updated = await upsertMealDomain(supabase, mealScope, {
+      id: item.id,
+      name: item.name,
+      ingredientNames: item.ingredientNames,
+    })
+    meals.push(updated)
+  }
+
+  for (const item of input.toCreate) {
+    const created = await upsertMealDomain(supabase, mealScope, {
+      name: item.name,
+      ingredientNames: item.ingredientNames,
+      origin: "ai",
+    })
+    meals.push(created)
+  }
+
+  revalidateApp()
+  return {
+    createdCount: input.toCreate.length,
+    updatedCount: input.toUpdate.length,
+    meals,
+  }
+}
+
+export async function mergeMealsAction(input: {
+  keepMealId: string
+  discardMealId: string
+}): Promise<{ keptMeal: MealWithIngredients; reassignedSlotsCount: number }> {
+  const { supabase, authUid, scope } = await requireScopedContext()
+  const result = await mergeMealsDomain(
+    supabase,
+    toMealScope(scope, authUid),
+    input
+  )
+  revalidateApp()
+  return result
 }
 
 export async function deleteMeal(id: string): Promise<void> {

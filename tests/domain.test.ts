@@ -1,6 +1,14 @@
 import { describe, it, expect } from "bun:test"
 import { SCOPE_COOKIE, type PlanningScope } from "@/lib/domain/session"
-import { resolveMealCopyName, knownFromMeals } from "@/lib/domain/meals"
+import {
+  resolveMealCopyName,
+  knownFromMeals,
+  upsertMeal,
+  getMeal,
+  mergeMeals,
+} from "@/lib/domain/meals"
+import { createDevClient } from "@/lib/dev/client"
+import { withStore } from "@/lib/dev/store"
 import { displayName, normalizeName } from "@/lib/ingredients"
 import { parseISODate, toISODate, weekDays, weekStartOf, WEEK_DAY_LABELS } from "@/lib/dates"
 import { SLOTS } from "@/lib/week"
@@ -324,6 +332,104 @@ describe("Domaine Planning, Repas & Gestion de Session", () => {
       expect(WEEK_DAY_LABELS[1]).toBe("Lundi")
       expect(WEEK_DAY_LABELS[3]).toBe("Mercredi")
       expect(WEEK_DAY_LABELS[6]).toBe("Samedi")
+    })
+  })
+
+  describe("mergeMeals (Fusion de doublons et réassignation des plan_slots)", () => {
+    it("réassigne les plan_slots avant suppression, supprime le doublon et isole les scopes", async () => {
+      const supabase = createDevClient()
+      const userId = "11111111-1111-4111-8111-111111111111"
+      const otherUserId = "22222222-2222-4222-8222-222222222222"
+      const personalScope = { type: "personal" as const, userId }
+      const otherScope = { type: "personal" as const, userId: otherUserId }
+
+      const snapshot = await withStore((store) => structuredClone(store), false)
+
+      try {
+        const kept = await upsertMeal(supabase, personalScope, {
+          name: "Pâtes bolognaise",
+          ingredientNames: [{ name: "Pâtes", quantity: "400g" }],
+        })
+        const discard = await upsertMeal(supabase, personalScope, {
+          name: "Patte bolo",
+          ingredientNames: [{ name: "Boeuf", quantity: "300g" }],
+        })
+        const foreignMeal = await upsertMeal(supabase, otherScope, {
+          name: "Autre utilisateur",
+          ingredientNames: [],
+        })
+
+        // Ajoute 2 créneaux sur discard dans personalScope
+        await supabase.from("plan_slots").insert([
+          {
+            user_id: userId,
+            family_id: null,
+            slot_date: "2026-10-12",
+            slot_kind: "dejeuner",
+            meal_id: discard.id,
+          },
+          {
+            user_id: userId,
+            family_id: null,
+            slot_date: "2026-10-13",
+            slot_kind: "diner",
+            meal_id: discard.id,
+          },
+        ])
+
+        // Fusion identique refusée
+        await expect(
+          mergeMeals(supabase, personalScope, {
+            keepMealId: kept.id,
+            discardMealId: kept.id,
+          })
+        ).rejects.toThrow("INVALID_MERGE")
+
+        // Fusion hors-scope refusée
+        await expect(
+          mergeMeals(supabase, personalScope, {
+            keepMealId: kept.id,
+            discardMealId: foreignMeal.id,
+          })
+        ).rejects.toThrow("MEAL_NOT_FOUND")
+
+        // Fusion valide : réassigne les 2 créneaux et supprime discard
+        const result = await mergeMeals(supabase, personalScope, {
+          keepMealId: kept.id,
+          discardMealId: discard.id,
+        })
+        expect(result.keptMeal.id).toBe(kept.id)
+        expect(result.reassignedSlotsCount).toBe(2)
+
+        const deletedMeal = await getMeal(supabase, personalScope, discard.id)
+        expect(deletedMeal).toBeNull()
+
+        const remainingKept = await getMeal(supabase, personalScope, kept.id)
+        expect(remainingKept).not.toBeNull()
+
+        const { data: reassignedSlots } = await supabase
+          .from("plan_slots")
+          .select("id, meal_id, slot_date")
+          .eq("user_id", userId)
+          .is("family_id", null)
+          .in("slot_date", ["2026-10-12", "2026-10-13"])
+        expect(reassignedSlots?.length).toBe(2)
+        expect(reassignedSlots?.every((s) => s.meal_id === kept.id)).toBe(true)
+
+        // Le repas d'un autre scope reste intact
+        const stillThere = await getMeal(supabase, otherScope, foreignMeal.id)
+        expect(stillThere?.id).toBe(foreignMeal.id)
+      } finally {
+        await withStore((store) => {
+          store.version = snapshot.version
+          store.seeded = snapshot.seeded
+          store.meals = snapshot.meals
+          store.ingredients = snapshot.ingredients
+          store.meal_ingredients = snapshot.meal_ingredients
+          store.plan_slots = snapshot.plan_slots
+          store.shopping_checks = snapshot.shopping_checks
+        }, true)
+      }
     })
   })
 })
