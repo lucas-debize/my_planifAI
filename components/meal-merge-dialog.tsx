@@ -126,7 +126,7 @@ export function MealMergeDialog({
           >
             <span className="flex items-center gap-1.5">
               <RefreshCw className="size-3.5" />
-              <span>Mettre à jour l&apos;existant avec ces ingrédients</span>
+              <span>Même plat, remplacer la recette</span>
             </span>
             <ArrowRight className="size-3.5" />
           </Button>
@@ -140,7 +140,7 @@ export function MealMergeDialog({
           >
             <span className="flex items-center gap-1.5">
               <Copy className="size-3.5" />
-              <span>Garder les deux (créer un nouveau plat)</span>
+              <span>Plats différents, garder les deux</span>
             </span>
             <ArrowRight className="size-3.5" />
           </Button>
@@ -153,7 +153,7 @@ export function MealMergeDialog({
             onClick={() => onResolve("keep_existing")}
           >
             <X className="size-3.5 mr-1" />
-            <span>Conserver l&apos;actuel (ignorer le nouveau plat)</span>
+            <span>Même plat, garder l&apos;existant</span>
           </Button>
         </div>
       </DialogContent>

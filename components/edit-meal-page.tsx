@@ -24,9 +24,11 @@ import type { MealWithIngredients } from "@/lib/domain/meals"
 export function EditMealPage({
   meal,
   knownIngredients,
+  existingMeals,
 }: {
   meal: MealWithIngredients
   knownIngredients: { id: string; name: string }[]
+  existingMeals?: MealWithIngredients[]
 }) {
   const router = useRouter()
   const [open, setOpen] = useState(false)
@@ -55,6 +57,7 @@ export function EditMealPage({
         <MealForm
           meal={meal}
           knownIngredients={knownIngredients}
+          existingMeals={existingMeals}
           submitLabel="Modifier le plat"
           onCancel={() => router.push("/idees")}
           onSaved={() => {

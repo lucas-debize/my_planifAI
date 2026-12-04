@@ -13,5 +13,11 @@ export default async function IdeePage({
   const { id } = await params
   const [meal, meals] = await Promise.all([getMeal(id), listMeals()])
   if (!meal) notFound()
-  return <EditMealPage meal={meal} knownIngredients={knownFromMeals(meals)} />
+  return (
+    <EditMealPage
+      meal={meal}
+      knownIngredients={knownFromMeals(meals)}
+      existingMeals={meals}
+    />
+  )
 }

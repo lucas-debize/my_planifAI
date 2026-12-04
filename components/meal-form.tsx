@@ -2,11 +2,12 @@
 
 import { useMemo, useState } from "react"
 import { toast } from "sonner"
-import { AlertTriangle, Check, Loader2, Pencil, X } from "lucide-react"
+import { AlertTriangle, Check, Loader2, Pencil, Sparkles, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { ingredientCountLabel } from "@/components/meal-picker"
+import { generateBasicRecipesAction } from "@/lib/actions/ai"
 import { upsertMeal } from "@/lib/actions/meals"
 import { actionErrorMessage } from "@/lib/errors"
 import { displayName, normalizeName } from "@/lib/ingredients"
@@ -46,6 +47,7 @@ export function MealForm({
   )
   const [draft, setDraft] = useState("")
   const [pending, setPending] = useState(false)
+  const [isSuggesting, setIsSuggesting] = useState(false)
   const [open, setOpen] = useState(false)
 
   // Édition d'un ingrédient spécifique
@@ -57,9 +59,9 @@ export function MealForm({
   const [pendingSimilarMeal, setPendingSimilarMeal] = useState<MealWithIngredients | null>(null)
 
   const duplicateMeal = useMemo(() => {
-    if (meal || !name.trim() || !existingMeals) return null
-    return findSimilarMeal(name, existingMeals)
-  }, [meal, name, existingMeals])
+    if (!name.trim() || !existingMeals) return null
+    return findSimilarMeal(name, existingMeals, meal?.id)
+  }, [meal?.id, name, existingMeals])
   const selectedNorms = useMemo(
     () => new Set(ingredients.map((i) => normalizeName(i.name))),
     [ingredients]
@@ -235,6 +237,76 @@ export function MealForm({
     await executeSave()
   }
 
+  async function handleSuggestBasicRecipe() {
+    const dishName = name.trim()
+    if (dishName.length < 2 || isSuggesting || pending) return
+
+    setIsSuggesting(true)
+    try {
+      const res = await generateBasicRecipesAction([dishName])
+      const dishNorm = normalizeName(dishName)
+      const recipe =
+        res.recipes[dishName] ??
+        Object.entries(res.recipes).find(
+          ([key]) => normalizeName(key) === dishNorm
+        )?.[1]
+
+      if (!recipe || recipe.ingredients.length === 0) {
+        toast.info(
+          "Aucune recette basique trouvée pour ce plat. Ajoutez vos ingrédients manuellement."
+        )
+        return
+      }
+
+      const existingNorms = new Set(
+        ingredients.map((item) => normalizeName(item.name))
+      )
+      const toAdd: FormIngredientItem[] = []
+      for (const ing of recipe.ingredients) {
+        const cleanedName = displayName(ing.name)
+        const norm = normalizeName(cleanedName)
+        if (!norm || existingNorms.has(norm)) continue
+        existingNorms.add(norm)
+        toAdd.push({
+          name: cleanedName,
+          quantity: ing.quantity?.trim() || null,
+        })
+      }
+
+      if (toAdd.length === 0) {
+        toast.info(
+          "Tous les ingrédients de la recette basique sont déjà dans la liste."
+        )
+        return
+      }
+
+      setIngredients((current) => {
+        const seen = new Set(current.map((item) => normalizeName(item.name)))
+        const next = [...current]
+        for (const item of toAdd) {
+          const norm = normalizeName(item.name)
+          if (!norm || seen.has(norm)) continue
+          seen.add(norm)
+          next.push(item)
+        }
+        return next
+      })
+
+      const plural = toAdd.length > 1
+      const sourceLabel =
+        recipe.recipeSource === "ai"
+          ? `suggéré${plural ? "s" : ""} par l'IA`
+          : `suggéré${plural ? "s" : ""} depuis le répertoire local`
+      toast.success(
+        `${toAdd.length} ingrédient${plural ? "s" : ""} ${sourceLabel} (modifiable${plural ? "s" : ""} librement).`
+      )
+    } catch (error) {
+      toast.error(actionErrorMessage(error))
+    } finally {
+      setIsSuggesting(false)
+    }
+  }
+
   function handleResolveMerge(action: MealMergeOption) {
     if (!pendingSimilarMeal) return
     setMergeDialogOpen(false)
@@ -266,12 +338,27 @@ export function MealForm({
       </div>
 
       <div className="flex flex-col gap-2">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <Label htmlFor="ingredient-draft">Ingrédients &amp; Quantités</Label>
-          <span className="text-[11px] text-muted-foreground">
-            Cliquez sur un ingrédient pour modifier sa quantité
-          </span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="tap-press h-8 gap-1.5 rounded-lg border-primary/30 bg-primary/5 px-2.5 text-xs font-semibold text-primary hover:bg-primary/10 hover:text-primary"
+            disabled={name.trim().length < 2 || isSuggesting || pending}
+            onClick={handleSuggestBasicRecipe}
+          >
+            {isSuggesting ? (
+              <Loader2 className="size-3.5 animate-spin" />
+            ) : (
+              <Sparkles className="size-3.5" />
+            )}
+            <span>Recette basique IA</span>
+          </Button>
         </div>
+        <span className="text-[11px] text-muted-foreground">
+          Cliquez sur un ingrédient pour modifier sa quantité
+        </span>
 
         <div className="flex flex-wrap gap-2">
           {ingredients.map((item, index) =>
@@ -411,20 +498,22 @@ export function MealForm({
               </p>
             </div>
           </div>
-          <div className="flex justify-end gap-2 pt-1">
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="h-8 text-xs font-semibold bg-surface border-line"
-              onClick={() => {
-                setPendingSimilarMeal(duplicateMeal)
-                setMergeDialogOpen(true)
-              }}
-            >
-              Comparer &amp; Fusionner
-            </Button>
-          </div>
+          {!meal ? (
+            <div className="flex justify-end gap-2 pt-1">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-8 text-xs font-semibold bg-surface border-line"
+                onClick={() => {
+                  setPendingSimilarMeal(duplicateMeal)
+                  setMergeDialogOpen(true)
+                }}
+              >
+                Comparer &amp; Fusionner
+              </Button>
+            </div>
+          ) : null}
         </div>
       ) : null}
 
