@@ -8,6 +8,7 @@ import {
   extractMealsFromText,
   getDefaultRecipeForDish,
   cleanDishName,
+  splitCompoundDishLine,
   normalizeDayLines,
   parsePlanningToWeekSlots,
   isOcrGibberish,
@@ -815,6 +816,173 @@ Vendredi
       expect(batch.meals[0].title).toBe("Poulet basquaise")
       expect(batch.meals[1].title).toBe("Tartiflette savoyarde")
       expect(batch.meals[2].title).toBe("Salade césar")
+    })
+  })
+
+  describe("splitCompoundDishLine", () => {
+    it("découpe les plats composés sur /, |, +, ;, espaces autour de -/–/— et &", () => {
+      expect(splitCompoundDishLine("Haricots verts / Poisson")).toEqual([
+        "Haricots verts",
+        "Poisson",
+      ])
+      expect(splitCompoundDishLine("Beignets de calmar / Purée / Frites")).toEqual([
+        "Beignets de calmar",
+        "Purée",
+        "Frites",
+      ])
+      expect(splitCompoundDishLine("Salade verte & Saucisse")).toEqual([
+        "Salade verte",
+        "Saucisse",
+      ])
+      expect(splitCompoundDishLine("Nems + Riz cantonais")).toEqual([
+        "Nems",
+        "Riz cantonais",
+      ])
+      expect(splitCompoundDishLine("Tarte au thon | Salade verte")).toEqual([
+        "Tarte au thon",
+        "Salade verte",
+      ])
+    })
+
+    it("préserve les plats composés à trait d'union sans espaces autour", () => {
+      expect(splitCompoundDishLine("Croque-monsieur")).toEqual(["Croque-monsieur"])
+      expect(splitCompoundDishLine("Chou-fleur")).toEqual(["Chou-fleur"])
+      expect(splitCompoundDishLine("Pot-au-feu")).toEqual(["Pot-au-feu"])
+      expect(splitCompoundDishLine("Pique-nique")).toEqual(["Pique-nique"])
+    })
+
+    it("exclut les restes et le mot isolé resto", () => {
+      expect(splitCompoundDishLine("Reste")).toEqual([])
+      expect(splitCompoundDishLine("Restes (Gnocchi)")).toEqual([])
+      expect(splitCompoundDishLine("Pizza - resto")).toEqual(["Pizza"])
+      expect(splitCompoundDishLine("Pizza / Restes")).toEqual(["Pizza"])
+    })
+  })
+
+  describe("extractMealsFromText avec splitCompoundDishes: true", () => {
+    it("découpe les lignes composées, assigne sourceGroupId/sourceGroupLabel et compte les occurrences exactes", () => {
+      const text = `Samedi midi : Haricots verts / Poisson
+Samedi soir : Panini
+Dimanche midi : Haricots verts / Steak
+Dimanche soir : Pizza - resto
+Lundi midi : Reste
+Lundi soir : Steack`
+
+      const batch = extractMealsFromText(text, "image", "list", {
+        splitCompoundDishes: true,
+      })
+
+      expect(batch.kind).toBe("list")
+      expect(batch.meals.map((m) => m.title)).toEqual([
+        "Haricots verts",
+        "Poisson",
+        "Panini",
+        "Steak",
+        "Pizza",
+        "Steack",
+      ])
+
+      const haricots = batch.meals.find((m) => m.title === "Haricots verts")
+      const poisson = batch.meals.find((m) => m.title === "Poisson")
+      const panini = batch.meals.find((m) => m.title === "Panini")
+      const steak = batch.meals.find((m) => m.title === "Steak")
+      const steack = batch.meals.find((m) => m.title === "Steack")
+      const pizza = batch.meals.find((m) => m.title === "Pizza")
+
+      expect(haricots?.sourceGroupId).toBe("grp-1")
+      expect(poisson?.sourceGroupId).toBe("grp-1")
+      expect(haricots?.sourceGroupLabel).toBe("Haricots verts / Poisson")
+      expect(haricots?.occurrences).toBe(2)
+      expect(poisson?.occurrences).toBe(1)
+
+      expect(panini?.sourceGroupId).toBeUndefined()
+      expect(panini?.occurrences).toBe(1)
+
+      expect(steak?.sourceGroupId).toBe("grp-2")
+      expect(steak?.sourceGroupLabel).toBe("Haricots verts / Steak")
+      expect(steak?.occurrences).toBe(1)
+
+      // Les fautes de frappe (Steack vs Steak) restent séparées
+      expect(steack?.occurrences).toBe(1)
+      expect(steack?.recipeSource).toBe("none")
+
+      // "Pizza - resto" ne produit qu'un seul plat -> pas de groupe
+      expect(pizza?.sourceGroupId).toBeUndefined()
+      expect(pizza?.recipeSource).toBe("default")
+    })
+
+    it("marque recipeSource à extracted pour les plats avec ingrédients explicites", () => {
+      const text = `=== PLAT : Quiche lorraine ===
+Ingrédients :
+- 1 pâte brisée
+- 200g lardons`
+
+      const batch = extractMealsFromText(text, "text", "list", {
+        splitCompoundDishes: true,
+      })
+      expect(batch.meals[0].recipeSource).toBe("extracted")
+      expect(batch.meals[0].isDefaultRecipe).toBe(false)
+    })
+  })
+
+  describe("Dictionnaire local enrichi (getDefaultRecipeForDish)", () => {
+    it("couvre les plats courants français et variantes OCR", () => {
+      const dishes = [
+        "Hachis parmentier",
+        "Hachi parmentier",
+        "Tacos",
+        "Boeuf bourguignon",
+        "Bourguignon porc",
+        "Tartiflette",
+        "Rougail saucisse",
+        "Panini",
+        "Nems",
+        "Riz cantonais",
+        "Gnocci lardons",
+        "Cake salé",
+        "Crêpes",
+        "Quiche aux poireaux",
+        "Tarte aux poireaux",
+        "Tarte au thon",
+        "Omelette",
+        "Steak frites",
+        "Sand thon",
+        "Pate partanesque",
+        "Couscous",
+        "Blanquette",
+        "Raclette",
+        "Fajitas",
+        "Sauté de porc",
+        "Gratin de pâtes",
+        "Poulet curry",
+        "Pâtes saumon",
+        "Endives au jambon",
+        "Taboulé",
+        "Rôti de boeuf",
+        "Rôti de porc",
+        "Bouchées à la reine",
+        "Salade composée",
+        "Salade verte",
+        "Haricots verts",
+        "Brocoli",
+        "Chou-fleur",
+        "Pommes noisettes",
+        "Poisson pané",
+        "Beignets de calmar",
+        "Saucisse fumée",
+        "Petits pois",
+        "Steak",
+        "Poisson",
+      ]
+
+      for (const dish of dishes) {
+        const ings = getDefaultRecipeForDish(dish)
+        expect(ings.length).toBeGreaterThan(0)
+      }
+
+      // Les plats inconnus restent vides
+      expect(getDefaultRecipeForDish("Wok exotique")).toEqual([])
+      expect(getDefaultRecipeForDish("Corne de boeuf")).toEqual([])
     })
   })
 })

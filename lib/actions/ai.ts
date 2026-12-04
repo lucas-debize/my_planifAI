@@ -7,6 +7,11 @@ import {
   type ExtractedMealBatch,
 } from "@/lib/ai/recipe-extractor"
 import { transcribeCloudflareImage } from "@/lib/ai/cloudflare-vision"
+import {
+  generateBasicRecipesWithFallback,
+  type GenerateRecipesResult,
+} from "@/lib/ai/recipe-generator"
+import { requireScopedContext } from "@/lib/actions/session"
 
 export type ExtractedImageResult = {
   transcribedText: string
@@ -400,7 +405,9 @@ export async function extractRecipeAction(input: {
   }
 
   // Mode texte libre
-  const batch = extractMealsFromText(content, "text", "list")
+  const batch = extractMealsFromText(content, "text", "list", {
+    splitCompoundDishes: input.importMode === "planning",
+  })
   if (
     batch.meals.length === 0 ||
     (batch.meals.length === 1 &&
@@ -413,4 +420,26 @@ export async function extractRecipeAction(input: {
   }
 
   return batch
+}
+
+export async function generateBasicRecipesAction(
+  dishNames: string[]
+): Promise<GenerateRecipesResult> {
+  await requireScopedContext()
+
+  if (!Array.isArray(dishNames)) {
+    return { recipes: {}, provider: "fallback" }
+  }
+
+  const cleanNames = dishNames
+    .filter((name): name is string => typeof name === "string")
+    .map((name) => name.trim())
+    .filter((name) => name.length >= 1 && name.length <= 80)
+    .slice(0, 40)
+
+  if (cleanNames.length === 0) {
+    return { recipes: {}, provider: "fallback" }
+  }
+
+  return generateBasicRecipesWithFallback(cleanNames)
 }

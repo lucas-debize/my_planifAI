@@ -5,6 +5,11 @@ function isSource(value: unknown): value is ExtractedImageResult["recipe"]["sour
     value === "json-ld" || value === "image"
 }
 
+function isRecipeSource(value: unknown): value is ExtractedImageResult["recipe"]["recipeSource"] {
+  return value === undefined || value === "ai" || value === "default" ||
+    value === "extracted" || value === "none"
+}
+
 function isRecipe(value: unknown): value is ExtractedImageResult["recipe"] {
   return typeof value === "object" && value !== null &&
     "title" in value && typeof value.title === "string" && value.title.trim().length > 0 &&
@@ -20,7 +25,14 @@ function isRecipe(value: unknown): value is ExtractedImageResult["recipe"] {
     ) &&
     (!("source" in value) || isSource(value.source)) &&
     (!("isDefaultRecipe" in value) || value.isDefaultRecipe === undefined ||
-      typeof value.isDefaultRecipe === "boolean")
+      typeof value.isDefaultRecipe === "boolean") &&
+    (!("recipeSource" in value) || isRecipeSource(value.recipeSource)) &&
+    (!("sourceGroupId" in value) || value.sourceGroupId === undefined ||
+      typeof value.sourceGroupId === "string") &&
+    (!("sourceGroupLabel" in value) || value.sourceGroupLabel === undefined ||
+      typeof value.sourceGroupLabel === "string") &&
+    (!("occurrences" in value) || value.occurrences === undefined ||
+      (typeof value.occurrences === "number" && Number.isInteger(value.occurrences) && value.occurrences >= 1))
 }
 
 function isImageResult(value: unknown): value is ExtractedImageResult {

@@ -15,6 +15,10 @@ export type ExtractedRecipe = {
   detailedIngredients: ExtractedIngredient[]
   source?: "url" | "text" | "json-ld" | "image"
   isDefaultRecipe?: boolean
+  recipeSource?: "ai" | "default" | "extracted" | "none"
+  sourceGroupId?: string
+  sourceGroupLabel?: string
+  occurrences?: number
 }
 
 export type ExtractedMealBatch = {
@@ -421,6 +425,421 @@ const CLASSIC_DISH_RECIPES: {
       { name: "Bouillon de légumes", quantity: "1 cube" },
     ],
   },
+  {
+    keywords: ["hachis parmentier", "hachi parmentier"],
+    ingredients: [
+      { name: "Boeuf haché", quantity: "400g" },
+      { name: "Pommes de terre", quantity: "800g" },
+      { name: "Oignon", quantity: "1" },
+      { name: "Lait", quantity: "15cl" },
+      { name: "Beurre", quantity: "40g" },
+      { name: "Emmental râpé", quantity: "80g" },
+    ],
+  },
+  {
+    keywords: ["tacos"],
+    ingredients: [
+      { name: "Galettes tortillas", quantity: "4" },
+      { name: "Viande hachée", quantity: "400g" },
+      { name: "Frites", quantity: "300g" },
+      { name: "Sauce fromagère", quantity: "15cl" },
+      { name: "Emmental râpé", quantity: "80g" },
+    ],
+  },
+  {
+    keywords: ["boeuf bourguignon"],
+    ingredients: [
+      { name: "Boeuf à braiser", quantity: "800g" },
+      { name: "Carottes", quantity: "3" },
+      { name: "Oignon", quantity: "2" },
+      { name: "Lardons", quantity: "150g" },
+      { name: "Champignons", quantity: "200g" },
+      { name: "Vin rouge", quantity: "50cl" },
+    ],
+  },
+  {
+    keywords: ["bourguignon porc", "porc bourguignon"],
+    ingredients: [
+      { name: "Sauté de porc", quantity: "800g" },
+      { name: "Carottes", quantity: "3" },
+      { name: "Oignon", quantity: "2" },
+      { name: "Lardons", quantity: "150g" },
+      { name: "Champignons", quantity: "200g" },
+      { name: "Vin rouge", quantity: "40cl" },
+    ],
+  },
+  {
+    keywords: ["tartiflette"],
+    ingredients: [
+      { name: "Pommes de terre", quantity: "800g" },
+      { name: "Reblochon", quantity: "1" },
+      { name: "Lardons", quantity: "200g" },
+      { name: "Oignon", quantity: "2" },
+      { name: "Crème fraîche", quantity: "10cl" },
+    ],
+  },
+  {
+    keywords: ["rougail saucisse"],
+    ingredients: [
+      { name: "Saucisses fumées", quantity: "4" },
+      { name: "Tomates concassées", quantity: "400g" },
+      { name: "Oignon", quantity: "2" },
+      { name: "Ail", quantity: "2 gousses" },
+      { name: "Riz", quantity: "300g" },
+    ],
+  },
+  {
+    keywords: ["panini"],
+    ingredients: [
+      { name: "Pains panini", quantity: "4" },
+      { name: "Jambon", quantity: "4 tranches" },
+      { name: "Mozzarella", quantity: "200g" },
+      { name: "Tomates", quantity: "2" },
+    ],
+  },
+  {
+    keywords: ["nems"],
+    ingredients: [
+      { name: "Nems", quantity: "8" },
+      { name: "Salade verte", quantity: "1" },
+      { name: "Menthe fraîche", quantity: "1 bouquet" },
+      { name: "Sauce nuoc-mâm", quantity: "4 c. à soupe" },
+    ],
+  },
+  {
+    keywords: ["riz cantonais"],
+    ingredients: [
+      { name: "Riz", quantity: "300g" },
+      { name: "Petits pois", quantity: "150g" },
+      { name: "Jambon", quantity: "150g" },
+      { name: "Oeufs", quantity: "3" },
+      { name: "Sauce soja", quantity: "2 c. à soupe" },
+    ],
+  },
+  {
+    keywords: ["gnocchi lardons", "gnocci lardons"],
+    ingredients: [
+      { name: "Gnocchi", quantity: "500g" },
+      { name: "Lardons", quantity: "200g" },
+      { name: "Crème fraîche", quantity: "20cl" },
+      { name: "Parmesan", quantity: "60g" },
+    ],
+  },
+  {
+    keywords: ["quiche aux poireaux", "quiche poireaux"],
+    ingredients: [
+      { name: "Pâte brisée", quantity: "1" },
+      { name: "Poireaux", quantity: "3" },
+      { name: "Oeufs", quantity: "3" },
+      { name: "Crème fraîche", quantity: "20cl" },
+      { name: "Emmental râpé", quantity: "80g" },
+    ],
+  },
+  {
+    keywords: ["tarte aux poireaux"],
+    ingredients: [
+      { name: "Pâte brisée", quantity: "1" },
+      { name: "Poireaux", quantity: "3" },
+      { name: "Oeufs", quantity: "3" },
+      { name: "Crème fraîche", quantity: "20cl" },
+      { name: "Fromage de chèvre", quantity: "150g" },
+    ],
+  },
+  {
+    keywords: ["tarte au thon"],
+    ingredients: [
+      { name: "Pâte brisée", quantity: "1" },
+      { name: "Thon en boîte", quantity: "2 boîtes" },
+      { name: "Tomates", quantity: "3" },
+      { name: "Moutarde", quantity: "2 c. à soupe" },
+      { name: "Crème fraîche", quantity: "20cl" },
+      { name: "Emmental râpé", quantity: "80g" },
+    ],
+  },
+  {
+    keywords: ["omelette"],
+    ingredients: [
+      { name: "Oeufs", quantity: "6" },
+      { name: "Beurre", quantity: "20g" },
+      { name: "Emmental râpé", quantity: "60g" },
+      { name: "Ciboulette", quantity: "1 bouquet" },
+    ],
+  },
+  {
+    keywords: ["steak frites"],
+    ingredients: [
+      { name: "Steak", quantity: "4" },
+      { name: "Pommes de terre", quantity: "600g" },
+      { name: "Beurre", quantity: "20g" },
+      { name: "Salade verte", quantity: "1" },
+    ],
+  },
+  {
+    keywords: ["sandwich au thon", "sandwich thon", "sand thon"],
+    ingredients: [
+      { name: "Pain baguette", quantity: "1" },
+      { name: "Thon en boîte", quantity: "1 boîte" },
+      { name: "Mayonnaise", quantity: "2 c. à soupe" },
+      { name: "Tomates", quantity: "1" },
+      { name: "Salade verte", quantity: "quelques feuilles" },
+    ],
+  },
+  {
+    keywords: ["pates puttanesca", "pate puttanesque", "pate partanesque", "puttanesca"],
+    ingredients: [
+      { name: "Spaghetti", quantity: "400g" },
+      { name: "Tomates concassées", quantity: "400g" },
+      { name: "Olives noires", quantity: "80g" },
+      { name: "Câpres", quantity: "2 c. à soupe" },
+      { name: "Anchois", quantity: "6 filets" },
+      { name: "Ail", quantity: "2 gousses" },
+    ],
+  },
+  {
+    keywords: ["couscous"],
+    ingredients: [
+      { name: "Semoule de couscous", quantity: "400g" },
+      { name: "Merguez", quantity: "4" },
+      { name: "Poulet", quantity: "400g" },
+      { name: "Pois chiches", quantity: "250g" },
+      { name: "Carottes", quantity: "3" },
+      { name: "Courgettes", quantity: "2" },
+    ],
+  },
+  {
+    keywords: ["blanquette"],
+    ingredients: [
+      { name: "Veau", quantity: "800g" },
+      { name: "Carottes", quantity: "3" },
+      { name: "Champignons", quantity: "200g" },
+      { name: "Crème fraîche", quantity: "20cl" },
+      { name: "Riz", quantity: "300g" },
+    ],
+  },
+  {
+    keywords: ["raclette"],
+    ingredients: [
+      { name: "Fromage à raclette", quantity: "600g" },
+      { name: "Pommes de terre", quantity: "800g" },
+      { name: "Charcuterie", quantity: "300g" },
+      { name: "Cornichons", quantity: "1 bocal" },
+      { name: "Salade verte", quantity: "1" },
+    ],
+  },
+  {
+    keywords: ["fajitas"],
+    ingredients: [
+      { name: "Tortillas", quantity: "8" },
+      { name: "Poulet", quantity: "400g" },
+      { name: "Poivrons", quantity: "2" },
+      { name: "Oignon", quantity: "1" },
+      { name: "Épices fajitas", quantity: "1 sachet" },
+      { name: "Crème fraîche", quantity: "15cl" },
+    ],
+  },
+  {
+    keywords: ["saute de porc"],
+    ingredients: [
+      { name: "Sauté de porc", quantity: "600g" },
+      { name: "Carottes", quantity: "3" },
+      { name: "Oignon", quantity: "1" },
+      { name: "Champignons", quantity: "200g" },
+      { name: "Crème fraîche", quantity: "15cl" },
+    ],
+  },
+  {
+    keywords: ["gratin de pates"],
+    ingredients: [
+      { name: "Pâtes", quantity: "400g" },
+      { name: "Jambon", quantity: "200g" },
+      { name: "Crème fraîche", quantity: "20cl" },
+      { name: "Emmental râpé", quantity: "120g" },
+    ],
+  },
+  {
+    keywords: ["poulet curry", "poulet au curry"],
+    ingredients: [
+      { name: "Poulet", quantity: "500g" },
+      { name: "Lait de coco", quantity: "20cl" },
+      { name: "Curry", quantity: "2 c. à café" },
+      { name: "Oignon", quantity: "1" },
+      { name: "Riz", quantity: "300g" },
+    ],
+  },
+  {
+    keywords: ["pates saumon", "pates au saumon"],
+    ingredients: [
+      { name: "Pâtes", quantity: "400g" },
+      { name: "Saumon fumé", quantity: "200g" },
+      { name: "Crème fraîche", quantity: "20cl" },
+      { name: "Citron", quantity: "1" },
+    ],
+  },
+  {
+    keywords: ["endives au jambon"],
+    ingredients: [
+      { name: "Endives", quantity: "4" },
+      { name: "Jambon", quantity: "4 tranches" },
+      { name: "Lait", quantity: "40cl" },
+      { name: "Beurre", quantity: "30g" },
+      { name: "Farine", quantity: "30g" },
+      { name: "Emmental râpé", quantity: "100g" },
+    ],
+  },
+  {
+    keywords: ["taboule"],
+    ingredients: [
+      { name: "Semoule", quantity: "250g" },
+      { name: "Tomates", quantity: "3" },
+      { name: "Concombre", quantity: "1" },
+      { name: "Citron", quantity: "2" },
+      { name: "Menthe fraîche", quantity: "1 bouquet" },
+      { name: "Huile d'olive", quantity: "3 c. à soupe" },
+    ],
+  },
+  {
+    keywords: ["roti de boeuf"],
+    ingredients: [
+      { name: "Rôti de boeuf", quantity: "800g" },
+      { name: "Beurre", quantity: "30g" },
+      { name: "Ail", quantity: "2 gousses" },
+      { name: "Pommes de terre", quantity: "600g" },
+    ],
+  },
+  {
+    keywords: ["roti de porc"],
+    ingredients: [
+      { name: "Rôti de porc", quantity: "800g" },
+      { name: "Oignon", quantity: "2" },
+      { name: "Ail", quantity: "2 gousses" },
+      { name: "Pommes de terre", quantity: "600g" },
+    ],
+  },
+  {
+    keywords: ["bouchees a la reine"],
+    ingredients: [
+      { name: "Croûtes feuilletées", quantity: "4" },
+      { name: "Poulet", quantity: "300g" },
+      { name: "Champignons", quantity: "200g" },
+      { name: "Crème fraîche", quantity: "20cl" },
+      { name: "Quenelles", quantity: "4" },
+    ],
+  },
+  {
+    keywords: ["salade composee"],
+    ingredients: [
+      { name: "Salade verte", quantity: "1" },
+      { name: "Tomates", quantity: "2" },
+      { name: "Concombre", quantity: "1" },
+      { name: "Maïs", quantity: "150g" },
+      { name: "Oeufs", quantity: "2" },
+      { name: "Vinaigrette", quantity: "3 c. à soupe" },
+    ],
+  },
+  {
+    keywords: ["salade verte"],
+    ingredients: [
+      { name: "Salade verte", quantity: "1" },
+      { name: "Huile d'olive", quantity: "2 c. à soupe" },
+      { name: "Vinaigre", quantity: "1 c. à soupe" },
+      { name: "Moutarde", quantity: "1 c. à café" },
+    ],
+  },
+  {
+    keywords: ["haricots verts", "haricot vert"],
+    ingredients: [
+      { name: "Haricots verts", quantity: "400g" },
+      { name: "Beurre", quantity: "20g" },
+      { name: "Ail", quantity: "1 gousse" },
+    ],
+  },
+  {
+    keywords: ["brocoli"],
+    ingredients: [
+      { name: "Brocoli", quantity: "1" },
+      { name: "Beurre", quantity: "20g" },
+      { name: "Citron", quantity: "1/2" },
+    ],
+  },
+  {
+    keywords: ["chou fleur", "choux fleur"],
+    ingredients: [
+      { name: "Chou-fleur", quantity: "1" },
+      { name: "Beurre", quantity: "25g" },
+      { name: "Crème fraîche", quantity: "15cl" },
+    ],
+  },
+  {
+    keywords: ["pommes noisettes", "pomme noisette"],
+    ingredients: [
+      { name: "Pommes noisettes", quantity: "500g" },
+    ],
+  },
+  {
+    keywords: ["poisson pane"],
+    ingredients: [
+      { name: "Poisson pané", quantity: "4 filets" },
+      { name: "Citron", quantity: "1" },
+    ],
+  },
+  {
+    keywords: ["beignets de calmar", "beignet de calmar", "beignet calmar"],
+    ingredients: [
+      { name: "Beignets de calmar", quantity: "400g" },
+      { name: "Citron", quantity: "1" },
+      { name: "Sauce tartare", quantity: "1 pot" },
+    ],
+  },
+  {
+    keywords: ["saucisse fumee"],
+    ingredients: [
+      { name: "Saucisses fumées", quantity: "4" },
+      { name: "Moutarde", quantity: "2 c. à soupe" },
+    ],
+  },
+  {
+    keywords: ["petits pois"],
+    ingredients: [
+      { name: "Petits pois", quantity: "400g" },
+      { name: "Oignon", quantity: "1" },
+      { name: "Beurre", quantity: "20g" },
+    ],
+  },
+  {
+    keywords: ["cake sale", "cake"],
+    ingredients: [
+      { name: "Farine", quantity: "200g" },
+      { name: "Oeufs", quantity: "3" },
+      { name: "Lait", quantity: "10cl" },
+      { name: "Lardons", quantity: "150g" },
+      { name: "Olives vertes", quantity: "100g" },
+      { name: "Emmental râpé", quantity: "100g" },
+    ],
+  },
+  {
+    keywords: ["crepe", "crepes"],
+    ingredients: [
+      { name: "Farine", quantity: "250g" },
+      { name: "Oeufs", quantity: "4" },
+      { name: "Lait", quantity: "50cl" },
+      { name: "Beurre", quantity: "40g" },
+    ],
+  },
+  {
+    keywords: ["steak"],
+    ingredients: [
+      { name: "Steak", quantity: "4" },
+      { name: "Beurre", quantity: "20g" },
+    ],
+  },
+  {
+    keywords: ["poisson"],
+    ingredients: [
+      { name: "Filets de poisson", quantity: "4" },
+      { name: "Citron", quantity: "1" },
+      { name: "Beurre", quantity: "20g" },
+    ],
+  },
 ]
 
 
@@ -431,7 +850,12 @@ export function getDefaultRecipeForDish(dishName: string): ExtractedIngredient[]
   const norm = normalizeName(dishName)
   if (!norm || /^restes?\b/i.test(norm)) return []
 
-  const unaccented = norm.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+  const unaccented = norm
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[-–—]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
 
   // 1. Recherche dans les recettes classiques précises
   for (const classic of CLASSIC_DISH_RECIPES) {
@@ -524,6 +948,28 @@ export function cleanDishName(rawName: string): string {
   }
 
   return displayName(s)
+}
+
+const COMPOUND_DISH_SPLIT_REGEX = /(?:\s*(?:\/|\||\+|;)\s*|\s+[-–—&]\s+)/
+
+/**
+ * Découpe une ligne de plat composée (ex: "Haricots verts / Poisson", "Pizza - resto")
+ * en plats individuels sans casser les noms composés à trait d'union (Croque-monsieur, Chou-fleur, etc.).
+ */
+export function splitCompoundDishLine(rawDish: string): string[] {
+  const cleaned = cleanDishName(rawDish)
+  if (!cleaned || /^restes?\b/i.test(cleaned)) return []
+
+  const rawParts = cleaned.split(COMPOUND_DISH_SPLIT_REGEX)
+  const parts: string[] = []
+  for (const rawPart of rawParts) {
+    const segment = cleanDishName(rawPart)
+    if (!segment || segment.length < 2) continue
+    if (/^restes?\b/i.test(segment) || /^resto$/i.test(segment)) continue
+    parts.push(segment)
+  }
+
+  return parts
 }
 
 export const HEADER_LINE_REGEX =
@@ -848,8 +1294,10 @@ export function isOcrGibberish(text: string): boolean {
 export function extractMealsFromText(
   rawText: string,
   source?: "url" | "text" | "json-ld" | "image",
-  forceKind?: "list" | "single"
+  forceKind?: "list" | "single",
+  options?: { splitCompoundDishes?: boolean }
 ): ExtractedMealBatch {
+  const splitCompoundDishes = options?.splitCompoundDishes === true
   const trimmed = rawText.trim()
   if (!trimmed) {
     return {
@@ -863,6 +1311,81 @@ export function extractMealsFromText(
     throw new Error(
       "L'écriture manuscrite sur cette photo n'a pas pu être reconnue par l'OCR local. Pour importer vos repas, utilisez l'onglet Texte (saisie ou dictée vocale au micro) ou activez une clé Google Gemini 100% gratuite (sans carte bancaire sur aistudio.google.com)."
     )
+  }
+
+  const createCollector = () => {
+    const meals: ExtractedRecipe[] = []
+    const mealByNorm = new Map<string, ExtractedRecipe>()
+    let groupCounter = 0
+
+    const addExplicitMeal = (
+      title: string,
+      ingredients: string[],
+      detailedIngredients: ExtractedIngredient[]
+    ) => {
+      const norm = normalizeName(title)
+      if (!norm) return
+      const existing = mealByNorm.get(norm)
+      if (existing) {
+        if (splitCompoundDishes) {
+          existing.occurrences = (existing.occurrences ?? 1) + 1
+        }
+        return
+      }
+      const recipe: ExtractedRecipe = {
+        title,
+        ingredients,
+        detailedIngredients,
+        isDefaultRecipe: false,
+        recipeSource: "extracted",
+        source: source ?? "text",
+        ...(splitCompoundDishes ? { occurrences: 1 } : {}),
+      }
+      mealByNorm.set(norm, recipe)
+      meals.push(recipe)
+    }
+
+    const addDishLine = (rawDish: string) => {
+      const cleanedFull = cleanDishName(rawDish)
+      if (!cleanedFull || cleanedFull.length < 2 || /^restes?\b/i.test(cleanedFull)) return
+
+      const parts = splitCompoundDishes ? splitCompoundDishLine(rawDish) : [cleanedFull]
+      if (parts.length === 0) return
+
+      const isGroup = splitCompoundDishes && parts.length >= 2
+      const groupId = isGroup ? `grp-${++groupCounter}` : undefined
+      const groupLabel = isGroup ? cleanedFull : undefined
+
+      for (const part of parts) {
+        if (part.length < 2 || /^restes?\b/i.test(part)) continue
+        const norm = normalizeName(part)
+        if (!norm) continue
+
+        const existing = mealByNorm.get(norm)
+        if (existing) {
+          if (splitCompoundDishes) {
+            existing.occurrences = (existing.occurrences ?? 1) + 1
+          }
+          continue
+        }
+
+        const defaultIngs = getDefaultRecipeForDish(part)
+        const recipe: ExtractedRecipe = {
+          title: part,
+          ingredients: defaultIngs.map((i) => i.name),
+          detailedIngredients: defaultIngs,
+          isDefaultRecipe: true,
+          recipeSource: defaultIngs.length > 0 ? "default" : "none",
+          source: source ?? "text",
+          ...(splitCompoundDishes ? { occurrences: 1 } : {}),
+          ...(groupId ? { sourceGroupId: groupId, sourceGroupLabel: groupLabel } : {}),
+        }
+        mealByNorm.set(norm, recipe)
+        meals.push(recipe)
+      }
+    }
+
+    return { meals, addExplicitMeal, addDishLine }
   }
 
   const lines = normalizeDayLines(rawText.split(/\r?\n/))
@@ -894,33 +1417,15 @@ export function extractMealsFromText(
     if (currentBlock) mealBlocks.push(currentBlock)
 
     if (mealBlocks.length > 0) {
-      const meals: ExtractedRecipe[] = []
-      const seenTitles = new Set<string>()
+      const collector = createCollector()
 
       for (const block of mealBlocks) {
-        const norm = normalizeName(block.title)
-        if (!norm || seenTitles.has(norm)) continue
-        seenTitles.add(norm)
-
         const blockText = block.lines.join("\n").trim()
         const parsed = blockText ? parseSingleRecipe(blockText, source) : null
         if (parsed && parsed.detailedIngredients.length > 0) {
-          meals.push({
-            title: block.title,
-            ingredients: parsed.ingredients,
-            detailedIngredients: parsed.detailedIngredients,
-            isDefaultRecipe: false,
-            source: source ?? "text",
-          })
+          collector.addExplicitMeal(block.title, parsed.ingredients, parsed.detailedIngredients)
         } else {
-          const defaultIngs = getDefaultRecipeForDish(block.title)
-          meals.push({
-            title: block.title,
-            ingredients: defaultIngs.map((i) => i.name),
-            detailedIngredients: defaultIngs,
-            isDefaultRecipe: true,
-            source: source ?? "text",
-          })
+          collector.addDishLine(block.title)
         }
       }
 
@@ -929,26 +1434,14 @@ export function extractMealsFromText(
         const m = line.trim().match(DAY_PREFIX_LINE_REGEX)
         if (m) {
           const dishRaw = m[4] || m[2]
-          const dishName = cleanDishName(dishRaw)
-          if (!dishName || dishName.length < 2 || /^restes?\b/i.test(dishName)) continue
-          const norm = normalizeName(dishName)
-          if (seenTitles.has(norm)) continue
-          seenTitles.add(norm)
-          const defaultIngs = getDefaultRecipeForDish(dishName)
-          meals.push({
-            title: dishName,
-            ingredients: defaultIngs.map((i) => i.name),
-            detailedIngredients: defaultIngs,
-            isDefaultRecipe: true,
-            source: source ?? "text",
-          })
+          collector.addDishLine(dishRaw)
         }
       }
 
-      if (meals.length > 0) {
+      if (collector.meals.length > 0) {
         return {
-          kind: meals.length > 1 ? "list" : "single",
-          meals,
+          kind: collector.meals.length > 1 ? "list" : "single",
+          meals: collector.meals,
           source: source ?? "text",
         }
       }
@@ -958,8 +1451,7 @@ export function extractMealsFromText(
   // Heuristique 2 : Lignes commençant par des jours de la semaine ou créneaux
   const dayLinesCount = lines.filter((l) => DAY_PREFIX_LINE_REGEX.test(l.trim())).length
   if (dayLinesCount >= 2) {
-    const meals: ExtractedRecipe[] = []
-    const seenTitles = new Set<string>()
+    const collector = createCollector()
 
     for (const line of lines) {
       const trimmedLine = line.trim()
@@ -968,27 +1460,14 @@ export function extractMealsFromText(
       const match = trimmedLine.match(DAY_PREFIX_LINE_REGEX)
       if (match) {
         const dishRaw = match[4] || match[2]
-        const dishName = cleanDishName(dishRaw)
-        if (dishName.length < 2 || /^restes?\b/i.test(dishName)) continue
-        const norm = normalizeName(dishName)
-        if (seenTitles.has(norm)) continue
-        seenTitles.add(norm)
-
-        const defaultIngs = getDefaultRecipeForDish(dishName)
-        meals.push({
-          title: dishName,
-          ingredients: defaultIngs.map((i) => i.name),
-          detailedIngredients: defaultIngs,
-          isDefaultRecipe: true,
-          source: source ?? "text",
-        })
+        collector.addDishLine(dishRaw)
       }
     }
 
-    if (meals.length > 0) {
+    if (collector.meals.length > 0) {
       return {
-        kind: meals.length > 1 ? "list" : "single",
-        meals,
+        kind: collector.meals.length > 1 ? "list" : "single",
+        meals: collector.meals,
         source: source ?? "text",
       }
     }
@@ -999,25 +1478,12 @@ export function extractMealsFromText(
     const commaParts = lines[0].split(/[,;]+/).map((p) => p.trim()).filter((p) => p.length >= 2)
     const hasAnyQty = commaParts.some((p) => extractIngredientQuantity(p) !== undefined)
     if (!hasAnyQty && commaParts.length >= 2) {
-      const meals: ExtractedRecipe[] = []
-      const seenTitles = new Set<string>()
+      const collector = createCollector()
       for (const part of commaParts) {
-        const dishName = cleanDishName(part)
-        if (dishName.length < 2 || /^restes?\b/i.test(dishName)) continue
-        const norm = normalizeName(dishName)
-        if (seenTitles.has(norm)) continue
-        seenTitles.add(norm)
-        const defaultIngs = getDefaultRecipeForDish(dishName)
-        meals.push({
-          title: dishName,
-          ingredients: defaultIngs.map((i) => i.name),
-          detailedIngredients: defaultIngs,
-          isDefaultRecipe: true,
-          source: source ?? "text",
-        })
+        collector.addDishLine(part)
       }
-      if (meals.length >= 2) {
-        return { kind: "list", meals, source: source ?? "text" }
+      if (collector.meals.length >= 2) {
+        return { kind: "list", meals: collector.meals, source: source ?? "text" }
       }
     }
   }
@@ -1060,33 +1526,19 @@ export function extractMealsFromText(
       hasFewOrNoQuantities &&
       (allHaveBullets || nonInstructionLines.length >= 2)
     ) {
-        const meals: ExtractedRecipe[] = []
-        const seenTitles = new Set<string>()
+      const collector = createCollector()
 
-        for (const line of nonInstructionLines) {
-          const dishName = cleanDishName(line)
-          if (dishName.length < 2 || /^restes?\b/i.test(dishName)) continue
-          const norm = normalizeName(dishName)
-          if (seenTitles.has(norm)) continue
-          seenTitles.add(norm)
+      for (const line of nonInstructionLines) {
+        collector.addDishLine(line)
+      }
 
-          const defaultIngs = getDefaultRecipeForDish(dishName)
-          meals.push({
-            title: dishName,
-            ingredients: defaultIngs.map((i) => i.name),
-            detailedIngredients: defaultIngs,
-            isDefaultRecipe: true,
-            source: source ?? "text",
-          })
+      if (collector.meals.length > 0) {
+        return {
+          kind: collector.meals.length > 1 ? "list" : "single",
+          meals: collector.meals,
+          source: source ?? "text",
         }
-
-        if (meals.length > 0) {
-          return {
-            kind: meals.length > 1 ? "list" : "single",
-            meals,
-            source: source ?? "text",
-          }
-        }
+      }
     }
   }
 
@@ -1097,25 +1549,12 @@ export function extractMealsFromText(
       if (!t || HEADER_LINE_REGEX.test(t)) return false
       return t.length >= 2 && !/^(?:ingr[eé]dients?|pr[eé]paration|[eé]tapes?|cuisson)\b/i.test(t)
     })
-    const meals: ExtractedRecipe[] = []
-    const seenTitles = new Set<string>()
+    const collector = createCollector()
     for (const l of listLines) {
-      const dish = cleanDishName(l)
-      if (!dish || dish.length < 2 || /^restes?\b/i.test(dish)) continue
-      const norm = normalizeName(dish)
-      if (seenTitles.has(norm)) continue
-      seenTitles.add(norm)
-      const defaultIngs = getDefaultRecipeForDish(dish)
-      meals.push({
-        title: dish,
-        ingredients: defaultIngs.map((i) => i.name),
-        detailedIngredients: defaultIngs,
-        isDefaultRecipe: true,
-        source: source ?? "text",
-      })
+      collector.addDishLine(l)
     }
-    if (meals.length > 0) {
-      return { kind: "list", meals, source: source ?? "text" }
+    if (collector.meals.length > 0) {
+      return { kind: "list", meals: collector.meals, source: source ?? "text" }
     }
   }
 
@@ -1129,8 +1568,10 @@ export function extractMealsFromText(
     single.detailedIngredients = defaultIngs
     single.ingredients = defaultIngs.map((i) => i.name)
     single.isDefaultRecipe = true
+    single.recipeSource = defaultIngs.length > 0 ? "default" : "none"
   } else {
     single.isDefaultRecipe = false
+    single.recipeSource = single.detailedIngredients.length > 0 ? "extracted" : "none"
   }
 
   return {

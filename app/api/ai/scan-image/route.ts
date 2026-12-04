@@ -24,6 +24,7 @@ export async function POST(req: Request) {
     }
 
     const customApiKey = formData.get("customApiKey")?.toString()?.trim() || undefined
+    const importMode = formData.get("importMode")?.toString()?.trim()
     const arrayBuffer = await file.arrayBuffer()
     const buffer = Buffer.from(arrayBuffer)
     let mimeType = file.type
@@ -45,7 +46,9 @@ export async function POST(req: Request) {
         { status: 422 }
       )
     }
-    const result = extractMealsFromText(transcribedText, "image", "list")
+    const result = extractMealsFromText(transcribedText, "image", "list", {
+      splitCompoundDishes: importMode !== "recipe",
+    })
     const recipe = result.meals[0] || {
       title: "Nouvelle recette",
       ingredients: [],

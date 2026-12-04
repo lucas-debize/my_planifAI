@@ -9,6 +9,22 @@ export type CloudflareVisionInput = {
   signal: AbortSignal
 }
 
+export type CloudflareTextInput = {
+  prompt: string
+  accountId: string
+  apiToken: string
+  signal: AbortSignal
+  maxCompletionTokens?: number
+  temperature?: number
+}
+
+type CloudflareMessageContent =
+  | string
+  | Array<
+      | { type: "text"; text: string }
+      | { type: "image_url"; image_url: { url: string } }
+    >
+
 const CLOUDFLARE_ACCOUNT_ID_PATTERN = /^[0-9a-f]{32}$/i
 const TIMEOUT_MESSAGE =
   "Le service IA Cloudflare n'a pas répondu à temps. Réessayez plus tard ou utilisez l'onglet Texte."
@@ -97,14 +113,21 @@ function readCloudflareTranscription(data: unknown): string {
   return transcription
 }
 
-export async function transcribeCloudflareImage({
-  buffer,
-  mimeType,
-  prompt,
+async function runCloudflareChatCompletion({
+  content,
   accountId,
   apiToken,
   signal,
-}: CloudflareVisionInput): Promise<string> {
+  maxCompletionTokens,
+  temperature,
+}: {
+  content: CloudflareMessageContent
+  accountId: string
+  apiToken: string
+  signal: AbortSignal
+  maxCompletionTokens: number
+  temperature: number
+}): Promise<string> {
   const normalizedAccountId = accountId.trim()
   const normalizedToken = apiToken.trim()
 
@@ -119,7 +142,6 @@ export async function transcribeCloudflareImage({
     )
   }
 
-  const normalizedMimeType = mimeType.trim() || "image/jpeg"
   const endpoint = `https://api.cloudflare.com/client/v4/accounts/${normalizedAccountId}/ai/run/${CLOUDFLARE_VISION_MODEL}`
 
   let response: Response
@@ -135,22 +157,11 @@ export async function transcribeCloudflareImage({
         messages: [
           {
             role: "user",
-            content: [
-              {
-                type: "text",
-                text: prompt,
-              },
-              {
-                type: "image_url",
-                image_url: {
-                  url: `data:${normalizedMimeType};base64,${buffer.toString("base64")}`,
-                },
-              },
-            ],
+            content,
           },
         ],
-        max_completion_tokens: 2048,
-        temperature: 0,
+        max_completion_tokens: maxCompletionTokens,
+        temperature,
         chat_template_kwargs: {
           enable_thinking: false,
         },
@@ -180,4 +191,52 @@ export async function transcribeCloudflareImage({
   }
 
   return readCloudflareTranscription(data)
+}
+
+export async function transcribeCloudflareImage({
+  buffer,
+  mimeType,
+  prompt,
+  accountId,
+  apiToken,
+  signal,
+}: CloudflareVisionInput): Promise<string> {
+  const normalizedMimeType = mimeType.trim() || "image/jpeg"
+  return runCloudflareChatCompletion({
+    content: [
+      {
+        type: "text",
+        text: prompt,
+      },
+      {
+        type: "image_url",
+        image_url: {
+          url: `data:${normalizedMimeType};base64,${buffer.toString("base64")}`,
+        },
+      },
+    ],
+    accountId,
+    apiToken,
+    signal,
+    maxCompletionTokens: 2048,
+    temperature: 0,
+  })
+}
+
+export async function generateCloudflareText({
+  prompt,
+  accountId,
+  apiToken,
+  signal,
+  maxCompletionTokens = 2048,
+  temperature = 0.1,
+}: CloudflareTextInput): Promise<string> {
+  return runCloudflareChatCompletion({
+    content: prompt,
+    accountId,
+    apiToken,
+    signal,
+    maxCompletionTokens,
+    temperature,
+  })
 }
