@@ -1044,7 +1044,7 @@ export function ImportReviewPanel({
       ) : null}
 
       {/* Pied de page collant */}
-      <div className="sticky bottom-0 z-10 -mx-1 flex flex-col gap-2.5 border-t border-line bg-surface/95 px-1 pt-3 pb-1 backdrop-blur-xs">
+      <div className="sticky -bottom-5 z-10 -mx-5 -mb-5 flex flex-col gap-2.5 border-t border-line bg-surface px-5 pt-3 pb-5">
         {unresolvedCount > 0 ? (
           <button
             type="button"
@@ -1053,8 +1053,9 @@ export function ImportReviewPanel({
           >
             <AlertCircle className="size-4 shrink-0 text-amber-600 dark:text-amber-400" />
             <span>
-              Tranchez les {unresolvedCount} doublon
-              {unresolvedCount > 1 ? "s" : ""} avant d&apos;enregistrer
+              {unresolvedCount === 1
+                ? "Tranchez le doublon ci-dessus avant d'enregistrer"
+                : `Tranchez les ${unresolvedCount} doublons ci-dessus avant d'enregistrer`}
             </span>
           </button>
         ) : (
