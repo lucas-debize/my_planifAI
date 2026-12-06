@@ -171,11 +171,11 @@ export function WeekBoard({
                 type="button"
                 variant="outline"
                 size="sm"
-                className="tap-press min-h-10 gap-1.5 rounded-xl border-line bg-surface text-xs font-semibold shadow-2xs hover:bg-muted"
+                className="tap-press min-h-10 min-w-10 px-2.5 gap-1.5 rounded-xl border-line bg-surface text-xs font-semibold shadow-2xs hover:bg-muted"
                 aria-label="Actions de la semaine"
               >
                 <MoreHorizontal className="size-4" />
-                <span>Actions</span>
+                <span className="hidden sm:inline">Actions</span>
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-56 p-1.5 rounded-xl shadow-lg border border-line bg-surface">

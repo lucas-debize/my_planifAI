@@ -3,7 +3,7 @@
 import { useMemo, useRef, useState, useTransition } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { AlertCircle, Camera, CopyCheck, Download, MoreHorizontal, Plus, Search, Trash2, Users, X } from "lucide-react"
+import { AlertCircle, Camera, CopyCheck, Download, MoreHorizontal, Plus, Search, Trash2, X } from "lucide-react"
 import { toast } from "sonner"
 import { PageHeader } from "@/components/page-header"
 import { Button } from "@/components/ui/button"
@@ -48,7 +48,6 @@ export function IdeasBoard({
   personalMeals = [],
   familyMeals = [],
   isFamilyMode = false,
-  scopeDisplayName,
 }: {
   meals: MealWithIngredients[]
   personalMeals?: MealWithIngredients[]
@@ -166,103 +165,89 @@ export function IdeasBoard({
       <PageHeader
         title="Idées"
         actions={
-          <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setMagicOpen(true)}
-              className="tap-press min-h-11 gap-1.5 rounded-xl border-primary/30 bg-primary/10 px-3 text-xs font-semibold text-primary shadow-2xs transition-all hover:bg-primary/15"
-            >
-              <Camera className="size-4 shrink-0" />
-              <span>Scanner un planning</span>
-            </Button>
-
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="tap-press min-h-11 gap-1.5 rounded-xl border-line bg-surface px-2.5 text-xs font-semibold shadow-2xs hover:bg-muted"
-                  aria-label="Options du carnet d'idées"
-                >
-                  <MoreHorizontal className="size-4" />
-                  <span className="hidden sm:inline">Options</span>
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-64 rounded-xl border border-line bg-surface p-1.5 shadow-lg">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="tap-press min-h-10 min-w-10 gap-1.5 rounded-xl border-line bg-surface px-2.5 text-xs font-semibold shadow-2xs hover:bg-muted"
+                aria-label={
+                  duplicateCount > 0
+                    ? `Options du carnet d'idées (${duplicateCount} doublon${duplicateCount > 1 ? "s" : ""} détecté${duplicateCount > 1 ? "s" : ""})`
+                    : "Options du carnet d'idées"
+                }
+              >
+                <MoreHorizontal className="size-4" />
+                <span className="hidden sm:inline">Options</span>
+                {duplicateCount > 0 ? (
+                  <span className="inline-flex min-w-5 items-center justify-center rounded-full border border-amber-500/35 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold leading-none text-amber-800 dark:text-amber-300">
+                    {duplicateCount}
+                  </span>
+                ) : null}
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-64 rounded-xl border border-line bg-surface p-1.5 shadow-lg">
+              <DropdownMenuItem
+                onClick={() => setMagicOpen(true)}
+                className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium"
+              >
+                <Camera className="size-4 text-primary" />
+                <span>Scanner un planning (photo, texte)</span>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => setDuplicatesOpen(true)}
+                className="flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs font-medium"
+              >
+                <span className="flex items-center gap-2">
+                  <CopyCheck className="size-4 text-primary" />
+                  <span>Détecter les doublons</span>
+                </span>
+                {duplicateCount > 0 ? (
+                  <span className="inline-flex min-w-5 items-center justify-center rounded-full border border-amber-500/35 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
+                    {duplicateCount}
+                  </span>
+                ) : null}
+              </DropdownMenuItem>
+              {importableMeals.length > 0 ? (
                 <DropdownMenuItem
-                  onClick={() => setMagicOpen(true)}
+                  onClick={() => {
+                    setSelectedMealIds(new Set(importableMeals.map((m) => m.id)))
+                    setImportOpen(true)
+                  }}
                   className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium"
                 >
-                  <Camera className="size-4 text-primary" />
-                  <span>Scanner un planning (photo, texte)</span>
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onClick={() => setDuplicatesOpen(true)}
-                  className="flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs font-medium"
-                >
-                  <span className="flex items-center gap-2">
-                    <CopyCheck className="size-4 text-primary" />
-                    <span>Détecter les doublons</span>
+                  <Download className="size-4 text-muted-foreground" />
+                  <span>
+                    {isFamilyMode
+                      ? "Importer mes recettes perso"
+                      : "Importer les recettes du groupe"}
                   </span>
-                  {duplicateCount > 0 ? (
-                    <span className="inline-flex min-w-5 items-center justify-center rounded-full border border-amber-500/35 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
-                      {duplicateCount}
-                    </span>
-                  ) : null}
                 </DropdownMenuItem>
-                {importableMeals.length > 0 ? (
-                  <DropdownMenuItem
-                    onClick={() => {
-                      setSelectedMealIds(new Set(importableMeals.map((m) => m.id)))
-                      setImportOpen(true)
-                    }}
-                    className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium"
-                  >
-                    <Download className="size-4 text-muted-foreground" />
-                    <span>
-                      {isFamilyMode
-                        ? "Importer mes recettes perso"
-                        : "Importer les recettes du groupe"}
-                    </span>
-                  </DropdownMenuItem>
-                ) : null}
-                {meals.length > 0 ? (
-                  <DropdownMenuItem
-                    onClick={() => setConfirmClearAllOpen(true)}
-                    className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium text-destructive hover:bg-destructive/10 focus:bg-destructive/10 focus:text-destructive"
-                  >
-                    <Trash2 className="size-4 text-destructive" />
-                    <span>Supprimer toutes les idées</span>
-                  </DropdownMenuItem>
-                ) : null}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
+              ) : null}
+              {meals.length > 0 ? (
+                <DropdownMenuItem
+                  onClick={() => setConfirmClearAllOpen(true)}
+                  className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium text-destructive hover:bg-destructive/10 focus:bg-destructive/10 focus:text-destructive"
+                >
+                  <Trash2 className="size-4 text-destructive" />
+                  <span>Supprimer toutes les idées</span>
+                </DropdownMenuItem>
+              ) : null}
+            </DropdownMenuContent>
+          </DropdownMenu>
         }
       />
 
-      <div className="flex flex-col gap-3 px-4 md:px-8">
-        <div className="flex items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">
-            {isFamilyMode ? (
-              <>
-                <Users className="size-3.5" />
-                <span>Espace {scopeDisplayName ?? "Famille"}</span>
-              </>
-            ) : (
-              <span>Espace Personnel</span>
-            )}
-          </span>
-          <span className="text-xs text-muted-foreground">
+      <div className="flex flex-col gap-3 px-4 pt-3 md:px-8">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-medium text-muted-foreground">
             {meals.length} plat{meals.length > 1 ? "s" : ""} au catalogue
           </span>
         </div>
 
         <div className="flex items-center gap-2">
-          <div className="relative flex-1">
+          <div className="relative min-w-0 flex-1">
             <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-muted-foreground pointer-events-none" />
             <Input
               value={query}
@@ -295,27 +280,6 @@ export function IdeasBoard({
             </Link>
           </Button>
         </div>
-        {duplicateCount > 0 ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-900 dark:text-amber-200">
-            <div className="flex min-w-0 items-center gap-2">
-              <AlertCircle className="size-4 shrink-0 text-amber-600 dark:text-amber-400" />
-              <span className="font-medium">
-                {duplicateCount} doublon{duplicateCount > 1 ? "s" : ""} probable
-                {duplicateCount > 1 ? "s" : ""} détecté
-                {duplicateCount > 1 ? "s" : ""} dans votre carnet
-              </span>
-            </div>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setDuplicatesOpen(true)}
-              className="tap-press min-h-9 shrink-0 rounded-lg border-amber-500/40 bg-surface px-3 text-xs font-semibold text-ink hover:bg-amber-500/15"
-            >
-              Vérifier
-            </Button>
-          </div>
-        ) : null}
       </div>
 
       {meals.length === 0 ? (
@@ -324,11 +288,11 @@ export function IdeasBoard({
             Tes plats restent ici. Tu les reposes sur n&apos;importe quelle
             semaine.
           </p>
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex w-full max-w-sm flex-col gap-2.5 sm:max-w-none sm:flex-row">
             <Button
               type="button"
               onClick={() => setMagicOpen(true)}
-              className="tap-press min-h-11 gap-2 rounded-xl"
+              className="tap-press min-h-11 w-full gap-2 rounded-xl sm:w-auto"
             >
               <Camera className="size-4" />
               <span>Scanner un planning</span>
@@ -336,7 +300,7 @@ export function IdeasBoard({
             <Button
               asChild
               variant="outline"
-              className="tap-press min-h-11 gap-2 rounded-xl border-line bg-surface"
+              className="tap-press min-h-11 w-full gap-2 rounded-xl border-line bg-surface sm:w-auto"
             >
               <Link href="/idees/nouvelle">
                 <Plus className="size-4" />

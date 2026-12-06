@@ -219,7 +219,7 @@ export function ShoppingBoard({
           )}
           <button
             type="button"
-            className="tap-press inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground/60 hover:text-ink hover:bg-muted transition-colors opacity-0 group-hover:opacity-100 sm:opacity-100"
+            className="tap-press inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground/60 hover:text-ink hover:bg-muted transition-colors opacity-70 md:opacity-0 md:group-hover:opacity-100"
             aria-label={`Modifier ${line.name}`}
             onClick={() => startEdit(line)}
           >
@@ -332,11 +332,11 @@ export function ShoppingBoard({
               </Label>
             </div>
 
-            <div className="inline-flex rounded-xl bg-muted/70 p-1 text-xs font-medium">
+            <div className="grid w-full grid-cols-2 rounded-xl bg-muted/70 p-1 text-xs font-medium sm:inline-flex sm:w-auto">
               <button
                 type="button"
                 className={cn(
-                  "tap-press flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition-all",
+                  "tap-press flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 transition-all",
                   viewMode === "aisles"
                     ? "bg-card text-ink shadow-2xs font-bold"
                     : "text-muted-foreground hover:text-ink"
@@ -349,7 +349,7 @@ export function ShoppingBoard({
               <button
                 type="button"
                 className={cn(
-                  "tap-press flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition-all",
+                  "tap-press flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 transition-all",
                   viewMode === "alpha"
                     ? "bg-card text-ink shadow-2xs font-bold"
                     : "text-muted-foreground hover:text-ink"

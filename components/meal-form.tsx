@@ -365,14 +365,14 @@ export function MealForm({
             editingIndex === index ? (
               <div
                 key={index}
-                className="inline-flex min-h-12 items-center gap-1.5 rounded-xl border border-primary bg-surface p-1 shadow-xs"
+                className="flex min-h-12 w-full items-center gap-1.5 rounded-xl border border-primary bg-surface p-1 shadow-xs sm:inline-flex sm:w-auto"
               >
                 <Input
                   value={editQty}
                   placeholder="Qté"
                   autoFocus
                   maxLength={40}
-                  className="h-9 w-20 px-2 font-mono text-xs"
+                  className="h-9 w-16 shrink-0 px-2 font-mono text-xs sm:w-20"
                   onChange={(e) => setEditQty(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
@@ -385,7 +385,7 @@ export function MealForm({
                 <Input
                   value={editName}
                   maxLength={80}
-                  className="h-9 w-32 px-2 text-xs"
+                  className="h-9 min-w-0 flex-1 px-2 text-xs"
                   onChange={(e) => setEditName(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
@@ -399,7 +399,7 @@ export function MealForm({
                   type="button"
                   onClick={saveEditing}
                   aria-label="Valider la modification"
-                  className="tap-press inline-flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground hover:bg-primary/90"
+                  className="tap-press inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground hover:bg-primary/90"
                 >
                   <Check className="size-4" />
                 </button>
@@ -407,7 +407,7 @@ export function MealForm({
                   type="button"
                   onClick={() => setEditingIndex(null)}
                   aria-label="Annuler la modification"
-                  className="tap-press inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted"
+                  className="tap-press inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted"
                 >
                   <X className="size-4" />
                 </button>

@@ -1,5 +1,5 @@
 import Link from "next/link"
-import { ArrowLeft, UserRound } from "lucide-react"
+import { ArrowLeft } from "lucide-react"
 import { WorkspaceSwitcher } from "@/components/workspace-switcher"
 export function PageHeader({
   title,
@@ -18,7 +18,7 @@ export function PageHeader({
   const isRootPage = !backHref && showWorkspace && title !== "Compte"
 
   return (
-    <header className="flex items-center justify-between gap-3 px-4 py-3 md:px-8 border-b border-line bg-bg">
+    <header className="flex min-h-14 items-center justify-between gap-2 border-b border-line bg-bg px-4 py-2.5 md:px-8 md:py-3.5">
       <div className="flex min-w-0 items-center gap-2">
         {backHref ? (
           <Link
@@ -37,7 +37,7 @@ export function PageHeader({
 
       <div className="flex items-center gap-2 shrink-0">
         {isRootPage ? (
-          <WorkspaceSwitcher compact className="shrink-0" />
+          <WorkspaceSwitcher compact className="shrink-0 md:hidden" />
         ) : null}
         {actions ? (
           <div className="flex items-center gap-1.5 shrink-0">

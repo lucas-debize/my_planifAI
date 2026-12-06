@@ -137,7 +137,7 @@ function FamilySection({
           <label className="text-xs text-muted-foreground" htmlFor="family-name">
             Nom du groupe
           </label>
-          <div className="flex gap-2">
+          <div className="flex min-w-0 gap-2">
             <input
               id="family-name"
               name="name"
@@ -145,7 +145,7 @@ function FamilySection({
               placeholder="ex: Famille Dupont"
               maxLength={40}
               required
-              className="min-h-10 flex-1 rounded-[0.75rem] border border-line bg-surface px-3 text-sm"
+              className="min-h-10 min-w-0 flex-1 rounded-[0.75rem] border border-line bg-surface px-3 text-sm"
             />
             <Button
               type="submit"
@@ -173,7 +173,7 @@ function FamilySection({
           >
             Rejoindre avec un code d&apos;invitation
           </label>
-          <div className="flex gap-2">
+          <div className="flex min-w-0 gap-2">
             <input
               id="invite-code"
               name="code"
@@ -183,7 +183,7 @@ function FamilySection({
               placeholder="ex: a1b2c3d4"
               maxLength={16}
               required
-              className="min-h-10 flex-1 rounded-[0.75rem] border border-line bg-surface px-3 text-sm font-mono tracking-wider uppercase"
+              className="min-h-10 min-w-0 flex-1 rounded-[0.75rem] border border-line bg-surface px-3 text-sm font-mono tracking-wider uppercase"
             />
             <Button
               type="submit"
@@ -238,7 +238,7 @@ function FamilySection({
               <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-medium text-primary">
                 {(m.display_name || "?").slice(0, 2).toUpperCase()}
               </span>
-              <span className="flex-1 truncate">
+              <span className="min-w-0 flex-1 truncate">
                 {m.display_name || m.user_id.slice(0, 8)}
               </span>
               {m.role === "admin" ? (
@@ -304,8 +304,8 @@ function FamilySection({
             <span className="text-xs font-semibold text-ink">
               2. Ou partager le code d&apos;invitation
             </span>
-            <div className="flex items-center gap-2">
-              <code className="flex-1 rounded-[0.75rem] border border-line bg-muted/40 px-3 py-2 text-sm font-mono tracking-wider font-semibold">
+            <div className="flex min-w-0 items-center gap-2">
+              <code className="min-w-0 flex-1 truncate rounded-[0.75rem] border border-line bg-muted/40 px-3 py-2 text-sm font-mono tracking-wider font-semibold">
                 {family.invite_code}
               </code>
               <Button
