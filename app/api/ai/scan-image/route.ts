@@ -1,12 +1,23 @@
 import { NextResponse } from "next/server"
 import { transcribeImageBuffer } from "@/lib/actions/ai"
 import { extractMealsFromText } from "@/lib/ai/recipe-extractor"
+import { createClient } from "@/lib/supabase/server"
 
 export const dynamic = "force-dynamic"
 export const maxDuration = 60
 
 export async function POST(req: Request) {
   try {
+    const supabase = await createClient()
+    const { data: claimsData } = await supabase.auth.getClaims()
+    const authUid = claimsData?.claims?.sub
+    if (!authUid || typeof authUid !== "string") {
+      return NextResponse.json(
+        { error: "Connexion requise pour analyser une photo.", code: "UNAUTHENTICATED" },
+        { status: 401 }
+      )
+    }
+
     const formData = await req.formData()
     const file = formData.get("image")
     if (!file || !(file instanceof File)) {

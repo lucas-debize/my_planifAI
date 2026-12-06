@@ -99,4 +99,17 @@ describe("Import photo côté client", () => {
       error: "Impossible de joindre le service d'analyse de photos. Vérifiez votre connexion et réessayez, ou utilisez l'onglet Texte / Dictée.",
     })
   })
+
+  it("remonte l'erreur HTTP 401 non authentifiée sans réessayer", () => {
+    const error = "Connexion requise pour analyser une photo."
+    expect(
+      runScan({
+        status: 401,
+        body: JSON.stringify({ error, code: "UNAUTHENTICATED" }),
+      })
+    ).toEqual({
+      requests: 1,
+      error,
+    })
+  })
 })
