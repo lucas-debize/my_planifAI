@@ -573,7 +573,7 @@ export function ImportReviewPanel({
                     className="tap-press min-h-9 gap-1 rounded-lg border-line bg-bg px-2 text-xs text-ink"
                   >
                     <Link2 className="size-3.5 text-muted-foreground" />
-                    <span>Réunir avec…</span>
+                    <span>Réunir</span>
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent
@@ -601,7 +601,10 @@ export function ImportReviewPanel({
               onClick={() => toggleExpanded(item.id)}
               aria-expanded={isExpanded}
             >
-              <span>Ingrédients</span>
+              <span className="sm:hidden">
+                Ingr. ({item.ingredients.length})
+              </span>
+              <span className="hidden sm:inline">Ingrédients</span>
               {isExpanded ? (
                 <ChevronUp className="size-3.5" />
               ) : (
@@ -640,7 +643,7 @@ export function ImportReviewPanel({
                           quantity: e.target.value || undefined,
                         })
                       }
-                      className="h-8 w-20 shrink-0 font-mono text-xs"
+                      className="h-8 w-16 shrink-0 font-mono text-xs sm:w-20"
                     />
                     <Input
                       value={ing.name}
@@ -678,7 +681,7 @@ export function ImportReviewPanel({
                 }
                 placeholder="Qté"
                 aria-label="Nouvelle quantité"
-                className="h-9 w-20 shrink-0 bg-surface text-xs"
+                className="h-9 w-16 shrink-0 bg-surface text-xs sm:w-20"
               />
               <Input
                 value={currentNew.name}
@@ -735,60 +738,62 @@ export function ImportReviewPanel({
   }
 
   return (
-    <div className="flex flex-col gap-4">
-      {/* Barre de résumé supérieure */}
-      <div className="flex flex-col gap-2 rounded-xl border border-line bg-bg/70 p-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex size-6 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">
-              <Check className="size-3.5" />
-            </span>
-            <span className="text-xs font-semibold text-ink">
-              {includedCount} sur {items.length} idée
-              {items.length > 1 ? "s" : ""} incluse
-              {includedCount > 1 ? "s" : ""}
-            </span>
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3.5 sm:px-6 flex flex-col gap-3.5">
+        {/* Barre de résumé supérieure */}
+        <div className="flex flex-col gap-1.5 rounded-xl border border-line bg-bg/80 px-3 py-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex shrink-0 items-center gap-1.5">
+              <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+                <Check className="size-3" />
+              </span>
+              <span className="whitespace-nowrap text-xs font-semibold text-ink">
+                {includedCount}/{items.length} incluse
+                {includedCount > 1 ? "s" : ""}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1 rounded-lg border border-line/60 bg-surface/80 p-0.5">
+              {includedCount === items.length ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-8 whitespace-nowrap px-2 text-xs text-muted-foreground hover:text-ink"
+                  onClick={deselectAll}
+                >
+                  Tout décocher
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-8 whitespace-nowrap px-2 text-xs text-muted-foreground hover:text-ink"
+                  onClick={selectAll}
+                >
+                  Tout cocher
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-8 gap-1 whitespace-nowrap px-2 text-xs text-muted-foreground hover:text-ink"
+                onClick={onBack}
+              >
+                <RotateCcw className="size-3 shrink-0" />
+                <span>Refaire</span>
+              </Button>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="min-h-9 px-2 text-xs text-muted-foreground hover:text-ink"
-              onClick={selectAll}
-            >
-              Tout sélectionner
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="min-h-9 px-2 text-xs text-muted-foreground hover:text-ink"
-              onClick={deselectAll}
-            >
-              Tout désélectionner
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="min-h-9 gap-1 px-2 text-xs text-muted-foreground hover:text-ink"
-              onClick={onBack}
-            >
-              <RotateCcw className="size-3" />
-              <span>Recommencer</span>
-            </Button>
-          </div>
+          {hasAutoMergedExactDuplicates ? (
+            <p className="text-[11px] leading-snug text-muted-foreground">
+              Doublons exacts regroupés automatiquement (badge ×N).
+            </p>
+          ) : null}
         </div>
-
-        {hasAutoMergedExactDuplicates ? (
-          <p className="text-[11px] text-muted-foreground">
-            Les doublons exacts détectés plusieurs fois dans ce planning ont été
-            regroupés automatiquement (badge ×N).
-          </p>
-        ) : null}
-      </div>
 
       {/* Bannière fallback IA éventuelle */}
       {fallbackNotice ? (
@@ -1043,34 +1048,36 @@ export function ImportReviewPanel({
         </div>
       ) : null}
 
-      {/* Pied de page collant */}
-      <div className="sticky -bottom-5 z-10 -mx-5 -mb-5 flex flex-col gap-2.5 border-t border-line bg-surface px-5 pt-3 pb-5">
+      </div>
+
+      {/* Pied de page fixe */}
+      <div className="shrink-0 flex flex-col gap-2 border-t border-line bg-surface px-4 py-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 sm:py-3">
         {unresolvedCount > 0 ? (
           <button
             type="button"
             onClick={scrollToFirstUnresolved}
-            className="tap-press flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/15 px-3 py-2 text-xs font-semibold text-amber-900 transition-colors hover:bg-amber-500/20 dark:text-amber-200"
+            className="tap-press flex min-h-8 w-full items-center justify-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-amber-900 transition-colors hover:bg-amber-500/20 dark:text-amber-200"
           >
-            <AlertCircle className="size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+            <AlertCircle className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
             <span>
               {unresolvedCount === 1
-                ? "Tranchez le doublon ci-dessus avant d'enregistrer"
-                : `Tranchez les ${unresolvedCount} doublons ci-dessus avant d'enregistrer`}
+                ? "1 doublon à trancher · Voir ↑"
+                : `${unresolvedCount} doublons à trancher · Voir ↑`}
             </span>
           </button>
         ) : (
-          <p className="text-center text-xs text-muted-foreground sm:text-left">
+          <p className="truncate text-center text-[11px] text-muted-foreground sm:text-left">
             {summaryParts.length > 0
               ? `Prêt à enregistrer : ${summaryParts.join(" · ")}`
               : "Aucun plat sélectionné à enregistrer."}
           </p>
         )}
 
-        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+        <div className="flex items-center gap-2 sm:justify-end">
           <Button
             type="button"
             variant="outline"
-            className="min-h-11 rounded-xl"
+            className="min-h-11 shrink-0 rounded-xl px-3.5"
             onClick={onBack}
             disabled={isCommitting}
           >
@@ -1078,7 +1085,7 @@ export function ImportReviewPanel({
           </Button>
           <Button
             type="button"
-            className="min-h-11 gap-2 rounded-xl"
+            className="min-h-11 flex-1 gap-1.5 rounded-xl px-4 sm:flex-initial"
             onClick={handleCommit}
             disabled={
               unresolvedCount > 0 || isCommitting || totalToPersist === 0
@@ -1089,7 +1096,13 @@ export function ImportReviewPanel({
             ) : (
               <Check className="size-4" />
             )}
-            <span>Enregistrer dans mes idées</span>
+            <span className="sm:hidden">
+              Enregistrer
+              {totalToPersist > 0 && unresolvedCount === 0
+                ? ` (${totalToPersist})`
+                : ""}
+            </span>
+            <span className="hidden sm:inline">Enregistrer dans mes idées</span>
           </Button>
         </div>
       </div>

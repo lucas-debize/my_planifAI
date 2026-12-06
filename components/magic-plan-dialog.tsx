@@ -12,7 +12,6 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
@@ -171,13 +170,13 @@ function MagicPlanModalContent({
   }
 
   return (
-    <DialogContent className="max-h-[90vh] overflow-hidden sm:max-w-xl flex flex-col p-4 sm:p-6 transition-all">
-      <DialogHeader>
+    <DialogContent mobileLayout="fullscreen" className="sm:max-w-xl">
+      <DialogHeader className="shrink-0 border-b border-line bg-surface px-4 pb-3 pt-[max(0.875rem,env(safe-area-inset-top))] pr-14 sm:px-6 sm:py-4 sm:pr-14">
         <div className="flex items-center gap-2.5">
           <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
             <Sparkles className="size-5" />
           </div>
-          <div>
+          <div className="min-w-0">
             <DialogTitle className="font-fraunces text-lg sm:text-xl text-ink">
               Générer la semaine avec l&apos;IA
             </DialogTitle>
@@ -189,7 +188,7 @@ function MagicPlanModalContent({
       </DialogHeader>
 
       {emptySlotsCount === 0 ? (
-        <div className="flex flex-col items-center justify-center gap-2 py-8 text-center">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-8 sm:px-6 flex flex-col items-center justify-center gap-2 text-center">
           <Utensils className="size-8 text-muted-foreground/60" />
           <p className="font-fraunces text-base text-ink">
             Tous les créneaux de cette semaine sont déjà remplis !
@@ -199,71 +198,74 @@ function MagicPlanModalContent({
           </p>
         </div>
       ) : (
-        <div className="flex flex-1 flex-col min-h-0 gap-3">
-          {/* Options et personnalisation */}
-          <div className="flex flex-col gap-2 rounded-xl border border-line bg-muted/30 p-2.5 text-xs">
-            <div className="flex flex-col gap-1.5 w-full">
-              <div className="flex items-center justify-between text-[11px] font-semibold text-muted-foreground">
-                <span>🥫 En stock ou envie de manger (facultatif)</span>
-                {stockOrCravings.trim() ? (
-                  <button
-                    type="button"
-                    className="text-[10px] text-primary hover:underline font-normal"
-                    onClick={() => setStockOrCravings("")}
-                  >
-                    Effacer
-                  </button>
-                ) : null}
-              </div>
-              <Input
-                value={stockOrCravings}
-                onChange={(e) => setStockOrCravings(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault()
-                    generate(onlyCatalog, stockOrCravings)
-                  }
-                }}
-                placeholder="ex: finir les courgettes, envie de pâtes, poulet..."
-                className="h-8.5 rounded-lg text-xs bg-surface border-line"
-              />
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-              <div className="flex items-center gap-2">
-                <Switch
-                  id="catalog-only"
-                  checked={onlyCatalog}
-                  onCheckedChange={(checked) => setOnlyCatalog(checked)}
+        <>
+          <div
+            className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 flex flex-col gap-3 touch-pan-y"
+            style={{ WebkitOverflowScrolling: "touch" }}
+          >
+            {/* Options et personnalisation */}
+            <div className="flex flex-col gap-2 rounded-xl border border-line bg-muted/30 p-2.5 text-xs">
+              <div className="flex flex-col gap-1.5 w-full">
+                <div className="flex items-center justify-between text-[11px] font-semibold text-muted-foreground">
+                  <span>🥫 En stock ou envie de manger (facultatif)</span>
+                  {stockOrCravings.trim() ? (
+                    <button
+                      type="button"
+                      className="text-[10px] text-primary hover:underline font-normal"
+                      onClick={() => setStockOrCravings("")}
+                    >
+                      Effacer
+                    </button>
+                  ) : null}
+                </div>
+                <Input
+                  value={stockOrCravings}
+                  onChange={(e) => setStockOrCravings(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault()
+                      generate(onlyCatalog, stockOrCravings)
+                    }
+                  }}
+                  placeholder="ex: finir les courgettes, envie de pâtes, poulet..."
+                  className="h-8.5 rounded-lg text-xs bg-surface border-line"
                 />
-                <Label htmlFor="catalog-only" className="cursor-pointer font-medium text-xs">
-                  Mon carnet uniquement
-                </Label>
               </div>
 
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="tap-press h-8 gap-1.5 px-3 text-xs font-semibold text-primary border-primary/30 bg-primary/5 hover:bg-primary/15 shadow-2xs"
-                onClick={() => generate(onlyCatalog, stockOrCravings)}
-                disabled={isApplying}
-              >
-                <RefreshCw className="size-3.5" />
-                <span>Tout régénérer</span>
-              </Button>
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                <div className="flex items-center gap-2">
+                  <Switch
+                    id="catalog-only"
+                    checked={onlyCatalog}
+                    onCheckedChange={(checked) => setOnlyCatalog(checked)}
+                  />
+                  <Label htmlFor="catalog-only" className="cursor-pointer font-medium text-xs">
+                    Mon carnet uniquement
+                  </Label>
+                </div>
+
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="tap-press h-8 gap-1.5 px-3 text-xs font-semibold text-primary border-primary/30 bg-primary/5 hover:bg-primary/15 shadow-2xs"
+                  onClick={() => generate(onlyCatalog, stockOrCravings)}
+                  disabled={isApplying}
+                >
+                  <RefreshCw className="size-3.5" />
+                  <span>Tout régénérer</span>
+                </Button>
+              </div>
+
+              {stockOrCravings.trim() ? (
+                <p className="text-[10px] text-muted-foreground">
+                  💡 Vos envies s&apos;appliquent aussi lorsque vous cliquez sur <strong>Changer</strong> pour un plat unique.
+                </p>
+              ) : null}
             </div>
 
-            {stockOrCravings.trim() ? (
-              <p className="text-[10px] text-muted-foreground">
-                💡 Vos envies s&apos;appliquent aussi lorsque vous cliquez sur <strong>Changer</strong> pour un plat unique.
-              </p>
-            ) : null}
-          </div>
-
-          {/* Liste des propositions créneau par créneau (défilement tactile fluide) */}
-          <div className="flex-1 min-h-0 max-h-[50vh] overflow-y-auto overscroll-contain pr-1 touch-pan-y" style={{ WebkitOverflowScrolling: "touch" }}>
-            <div className="flex flex-col gap-2 py-1">
+            {/* Liste des propositions créneau par créneau */}
+            <div className="flex flex-col gap-2">
               {proposals.map((proposal, index) => {
                 const parsed = parseISODate(proposal.date)
                 const dateLabel = parsed ? slotTitleDate(parsed) : proposal.date
@@ -315,14 +317,15 @@ function MagicPlanModalContent({
             </div>
           </div>
 
-          <DialogFooter className="mt-2 flex-col gap-2 sm:flex-row sm:justify-between">
-            <span className="text-xs text-muted-foreground self-center">
+          <div className="shrink-0 flex flex-col gap-2 border-t border-line bg-surface px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:flex-row sm:items-center sm:justify-between sm:px-6">
+            <span className="text-center text-xs text-muted-foreground sm:text-left">
               {proposals.length} créneau{proposals.length > 1 ? "s" : ""} à compléter
             </span>
             <div className="flex items-center gap-2">
               <Button
                 type="button"
                 variant="outline"
+                className="min-h-11 shrink-0 rounded-xl"
                 onClick={() => onOpenChange(false)}
                 disabled={isApplying}
               >
@@ -332,7 +335,7 @@ function MagicPlanModalContent({
                 type="button"
                 onClick={handleApplyGenerator}
                 disabled={proposals.length === 0 || isApplying}
-                className="gap-2"
+                className="min-h-11 flex-1 gap-2 rounded-xl sm:flex-initial"
               >
                 {isApplying ? (
                   <>
@@ -347,8 +350,8 @@ function MagicPlanModalContent({
                 )}
               </Button>
             </div>
-          </DialogFooter>
-        </div>
+          </div>
+        </>
       )}
     </DialogContent>
   )

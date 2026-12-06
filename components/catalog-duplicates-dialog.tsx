@@ -7,7 +7,6 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
@@ -130,8 +129,8 @@ export function CatalogDuplicatesDialog({
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto overflow-x-hidden sm:max-w-2xl">
-        <DialogHeader>
+      <DialogContent mobileLayout="fullscreen" className="sm:max-w-2xl">
+        <DialogHeader className="shrink-0 border-b border-line bg-surface px-4 pb-3 pt-[max(0.875rem,env(safe-area-inset-top))] pr-14 sm:px-6 sm:py-4 sm:pr-14">
           <DialogTitle className="font-fraunces text-lg sm:text-xl text-ink">
             Nettoyer les doublons du carnet
           </DialogTitle>
@@ -141,64 +140,66 @@ export function CatalogDuplicatesDialog({
           </DialogDescription>
         </DialogHeader>
 
-        {!currentPair ? (
-          <div className="flex flex-col items-center gap-3 rounded-2xl border border-primary/25 bg-primary/5 px-4 py-8 text-center">
-            <div className="flex size-11 items-center justify-center rounded-full bg-primary/15 text-primary">
-              <CheckCircle2 className="size-6" />
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6">
+          {!currentPair ? (
+            <div className="flex flex-col items-center gap-3 rounded-2xl border border-primary/25 bg-primary/5 px-4 py-8 text-center">
+              <div className="flex size-11 items-center justify-center rounded-full bg-primary/15 text-primary">
+                <CheckCircle2 className="size-6" />
+              </div>
+              <p className="font-fraunces text-base font-semibold text-ink">
+                Aucun doublon détecté dans votre carnet d&apos;idées.
+              </p>
+              <p className="max-w-sm text-xs text-muted-foreground">
+                Votre catalogue est propre et prêt à être posé sur vos prochains
+                plannings.
+              </p>
             </div>
-            <p className="font-fraunces text-base font-semibold text-ink">
-              Aucun doublon détecté dans votre carnet d&apos;idées.
-            </p>
-            <p className="max-w-sm text-xs text-muted-foreground">
-              Votre catalogue est propre et prêt à être posé sur vos prochains
-              plannings.
-            </p>
-          </div>
-        ) : (
-          <div className="flex flex-col gap-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-ink">
-                {pairs.length} doublon{pairs.length > 1 ? "s" : ""} probable
-                {pairs.length > 1 ? "s" : ""} restant
-                {pairs.length > 1 ? "s" : ""}
-              </span>
+          ) : (
+            <div className="flex flex-col gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-ink">
+                  {pairs.length} doublon{pairs.length > 1 ? "s" : ""} probable
+                  {pairs.length > 1 ? "s" : ""} restant
+                  {pairs.length > 1 ? "s" : ""}
+                </span>
+              </div>
+
+              <div className="flex items-start gap-2 rounded-xl border border-line bg-bg px-3 py-2 text-xs text-muted-foreground">
+                <Info className="mt-0.5 size-3.5 shrink-0 text-primary" />
+                <span>
+                  En cas de fusion, tous les créneaux de planning utilisant le
+                  plat supprimé sont automatiquement réaffectés au plat conservé.
+                </span>
+              </div>
+
+              <DuplicateConflictCard
+                contextLabel="Doublon détecté"
+                leftLabel="Plat 1"
+                leftTitle={currentPair.first.name}
+                leftIngredients={currentPair.first.ingredients}
+                rightLabel="Plat 2"
+                rightTitle={currentPair.second.name}
+                rightIngredients={currentPair.second.ingredients}
+                options={options}
+                onSelect={handleChoice}
+                disabled={busyOption !== null}
+                busyOption={busyOption}
+              />
             </div>
+          )}
+        </div>
 
-            <div className="flex items-start gap-2 rounded-xl border border-line bg-bg px-3 py-2 text-xs text-muted-foreground">
-              <Info className="mt-0.5 size-3.5 shrink-0 text-primary" />
-              <span>
-                En cas de fusion, tous les créneaux de planning utilisant le
-                plat supprimé sont automatiquement réaffectés au plat conservé.
-              </span>
-            </div>
-
-            <DuplicateConflictCard
-              contextLabel="Doublon détecté"
-              leftLabel="Plat 1"
-              leftTitle={currentPair.first.name}
-              leftIngredients={currentPair.first.ingredients}
-              rightLabel="Plat 2"
-              rightTitle={currentPair.second.name}
-              rightIngredients={currentPair.second.ingredients}
-              options={options}
-              onSelect={handleChoice}
-              disabled={busyOption !== null}
-              busyOption={busyOption}
-            />
-          </div>
-        )}
-
-        <DialogFooter className="pt-1">
+        <div className="shrink-0 flex justify-end border-t border-line bg-surface px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6">
           <Button
             type="button"
             variant="outline"
-            className="min-h-11 rounded-xl"
+            className="min-h-11 w-full rounded-xl sm:w-auto"
             onClick={() => handleOpenChange(false)}
             disabled={busyOption !== null}
           >
             Fermer
           </Button>
-        </DialogFooter>
+        </div>
       </DialogContent>
     </Dialog>
   )

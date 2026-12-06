@@ -15,7 +15,6 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
   DialogTrigger,
@@ -322,12 +321,10 @@ export function MagicRecipeDialog({
       ) : null}
 
       <DialogContent
-        className={cn(
-          "max-h-[90vh] overflow-y-auto overflow-x-hidden",
-          isReviewStep ? "sm:max-w-2xl" : "sm:max-w-xl"
-        )}
+        mobileLayout="fullscreen"
+        className={isReviewStep ? "sm:max-w-2xl" : "sm:max-w-xl"}
       >
-        <DialogHeader>
+        <DialogHeader className="shrink-0 border-b border-line bg-surface px-4 pb-3 pt-[max(0.875rem,env(safe-area-inset-top))] pr-14 sm:px-6 sm:py-4 sm:pr-14">
           <div className="flex items-center gap-2.5">
             <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
               {isReviewStep ? (
@@ -353,171 +350,177 @@ export function MagicRecipeDialog({
 
         {!isReviewStep ? (
           <>
-            {/* Onglets Photo de planning (défaut) vs Texte / Liste */}
-            <div className="grid grid-cols-2 rounded-xl bg-muted/60 p-1 text-xs font-medium">
-              <button
-                type="button"
-                className={cn(
-                  "flex min-h-10 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 transition-all",
-                  tab === "photo"
-                    ? "bg-surface font-semibold text-ink shadow-xs"
-                    : "text-muted-foreground hover:text-ink"
-                )}
-                onClick={() => setTab("photo")}
-              >
-                <Camera className="size-3.5" />
-                <span>Photo de planning</span>
-              </button>
-              <button
-                type="button"
-                className={cn(
-                  "flex min-h-10 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 transition-all",
-                  tab === "text"
-                    ? "bg-surface font-semibold text-ink shadow-xs"
-                    : "text-muted-foreground hover:text-ink"
-                )}
-                onClick={() => setTab("text")}
-              >
-                <TextQuote className="size-3.5" />
-                <span>Texte / Liste</span>
-              </button>
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 flex flex-col gap-4">
+              {/* Onglets Photo de planning (défaut) vs Texte / Liste */}
+              <div className="grid grid-cols-2 rounded-xl bg-muted/60 p-1 text-xs font-medium">
+                <button
+                  type="button"
+                  className={cn(
+                    "flex min-h-10 min-w-0 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 transition-all",
+                    tab === "photo"
+                      ? "bg-surface font-semibold text-ink shadow-xs"
+                      : "text-muted-foreground hover:text-ink"
+                  )}
+                  onClick={() => setTab("photo")}
+                >
+                  <Camera className="size-3.5 shrink-0" />
+                  <span className="truncate whitespace-nowrap">
+                    Photo de planning
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className={cn(
+                    "flex min-h-10 min-w-0 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 transition-all",
+                    tab === "text"
+                      ? "bg-surface font-semibold text-ink shadow-xs"
+                      : "text-muted-foreground hover:text-ink"
+                  )}
+                  onClick={() => setTab("text")}
+                >
+                  <TextQuote className="size-3.5 shrink-0" />
+                  <span className="truncate whitespace-nowrap">
+                    Texte / Liste
+                  </span>
+                </button>
+              </div>
+
+              {tab === "photo" ? (
+                <div className="flex flex-col gap-3">
+                  <input
+                    ref={cameraInputRef}
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    className="hidden"
+                    onChange={(e) => {
+                      handleFileSelected(e.target.files?.[0])
+                      e.target.value = ""
+                    }}
+                  />
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      handleFileSelected(e.target.files?.[0])
+                      e.target.value = ""
+                    }}
+                  />
+
+                  {photoPreviewUrl ? (
+                    <div className="relative flex flex-col items-center gap-2 rounded-xl border border-line bg-bg/60 p-3">
+                      <img
+                        src={photoPreviewUrl}
+                        alt="Aperçu du planning"
+                        className="max-h-52 w-auto rounded-lg object-contain shadow-xs"
+                      />
+                      <div className="flex max-w-full items-center gap-2 text-xs text-muted-foreground">
+                        <span className="truncate">{photoFile?.name}</span>
+                        <span>·</span>
+                        <span className="shrink-0">
+                          {photoFile
+                            ? `${Math.round(photoFile.size / 1024)} Ko`
+                            : ""}
+                        </span>
+                      </div>
+                      <div className="mt-1 flex flex-wrap justify-center gap-2">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="min-h-10 rounded-xl text-xs"
+                          onClick={() => fileInputRef.current?.click()}
+                          disabled={isPending}
+                        >
+                          Changer d&apos;image
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="min-h-10 rounded-xl text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
+                          onClick={() => {
+                            setPhotoFile(null)
+                            if (photoPreviewUrl) {
+                              URL.revokeObjectURL(photoPreviewUrl)
+                            }
+                            setPhotoPreviewUrl(null)
+                          }}
+                          disabled={isPending}
+                        >
+                          <Trash2 className="size-3.5" />
+                          <span>Supprimer</span>
+                        </Button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed border-line bg-bg/50 p-6 text-center">
+                      <div className="flex size-12 items-center justify-center rounded-full bg-primary/10 text-primary">
+                        <Camera className="size-6" />
+                      </div>
+                      <div>
+                        <p className="text-sm font-medium text-ink">
+                          Photographiez votre planning papier
+                        </p>
+                        <p className="mt-0.5 text-xs text-muted-foreground">
+                          Semainier manuscrit, feuille sur le frigo ou liste de
+                          plats.
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap justify-center gap-2 pt-1">
+                        <Button
+                          type="button"
+                          variant="default"
+                          size="sm"
+                          className="min-h-11 gap-1.5 rounded-xl"
+                          onClick={() => cameraInputRef.current?.click()}
+                        >
+                          <Camera className="size-4" />
+                          <span>Prendre une photo</span>
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="min-h-11 gap-1.5 rounded-xl"
+                          onClick={() => fileInputRef.current?.click()}
+                        >
+                          <ImageIcon className="size-4" />
+                          <span>Choisir une image</span>
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                  <p className="text-[11px] text-muted-foreground">
+                    Sur smartphone, le bouton « Prendre une photo » ouvre
+                    directement l&apos;appareil photo.
+                  </p>
+                </div>
+              ) : (
+                <div className="flex flex-col gap-2">
+                  <Textarea
+                    value={textContent}
+                    onChange={(e) => setTextContent(e.target.value)}
+                    placeholder={`Collez ou dictez un planning ou une liste d'idées de plats...\n\nExemples :\nLundi midi : Haricots verts / Poisson\nLundi soir : Pizza maison\nMardi midi : Lasagnes\nMardi soir : Quiche aux poireaux`}
+                    rows={7}
+                    className="resize-none bg-surface font-sans text-xs"
+                    disabled={isPending}
+                  />
+                  <p className="text-[11px] text-muted-foreground">
+                    Astuce : vous pouvez aussi dicter votre liste au micro du
+                    clavier sur mobile.
+                  </p>
+                </div>
+              )}
             </div>
 
-            {tab === "photo" ? (
-              <div className="flex flex-col gap-3">
-                <input
-                  ref={cameraInputRef}
-                  type="file"
-                  accept="image/*"
-                  capture="environment"
-                  className="hidden"
-                  onChange={(e) => {
-                    handleFileSelected(e.target.files?.[0])
-                    e.target.value = ""
-                  }}
-                />
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={(e) => {
-                    handleFileSelected(e.target.files?.[0])
-                    e.target.value = ""
-                  }}
-                />
-
-                {photoPreviewUrl ? (
-                  <div className="relative flex flex-col items-center gap-2 rounded-xl border border-line bg-bg/60 p-3">
-                    <img
-                      src={photoPreviewUrl}
-                      alt="Aperçu du planning"
-                      className="max-h-52 w-auto rounded-lg object-contain shadow-xs"
-                    />
-                    <div className="flex max-w-full items-center gap-2 text-xs text-muted-foreground">
-                      <span className="truncate">{photoFile?.name}</span>
-                      <span>·</span>
-                      <span className="shrink-0">
-                        {photoFile
-                          ? `${Math.round(photoFile.size / 1024)} Ko`
-                          : ""}
-                      </span>
-                    </div>
-                    <div className="mt-1 flex flex-wrap justify-center gap-2">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="min-h-10 rounded-xl text-xs"
-                        onClick={() => fileInputRef.current?.click()}
-                        disabled={isPending}
-                      >
-                        Changer d&apos;image
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        className="min-h-10 rounded-xl text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
-                        onClick={() => {
-                          setPhotoFile(null)
-                          if (photoPreviewUrl) {
-                            URL.revokeObjectURL(photoPreviewUrl)
-                          }
-                          setPhotoPreviewUrl(null)
-                        }}
-                        disabled={isPending}
-                      >
-                        <Trash2 className="size-3.5" />
-                        <span>Supprimer</span>
-                      </Button>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed border-line bg-bg/50 p-6 text-center">
-                    <div className="flex size-12 items-center justify-center rounded-full bg-primary/10 text-primary">
-                      <Camera className="size-6" />
-                    </div>
-                    <div>
-                      <p className="text-sm font-medium text-ink">
-                        Photographiez votre planning papier
-                      </p>
-                      <p className="mt-0.5 text-xs text-muted-foreground">
-                        Semainier manuscrit, feuille sur le frigo ou liste de
-                        plats.
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap justify-center gap-2 pt-1">
-                      <Button
-                        type="button"
-                        variant="default"
-                        size="sm"
-                        className="min-h-11 gap-1.5 rounded-xl"
-                        onClick={() => cameraInputRef.current?.click()}
-                      >
-                        <Camera className="size-4" />
-                        <span>Prendre une photo</span>
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="min-h-11 gap-1.5 rounded-xl"
-                        onClick={() => fileInputRef.current?.click()}
-                      >
-                        <ImageIcon className="size-4" />
-                        <span>Choisir une image</span>
-                      </Button>
-                    </div>
-                  </div>
-                )}
-                <p className="text-[11px] text-muted-foreground">
-                  Sur smartphone, le bouton « Prendre une photo » ouvre
-                  directement l&apos;appareil photo.
-                </p>
-              </div>
-            ) : (
-              <div className="flex flex-col gap-2">
-                <Textarea
-                  value={textContent}
-                  onChange={(e) => setTextContent(e.target.value)}
-                  placeholder={`Collez ou dictez un planning ou une liste d'idées de plats...\n\nExemples :\nLundi midi : Haricots verts / Poisson\nLundi soir : Pizza maison\nMardi midi : Lasagnes\nMardi soir : Quiche aux poireaux`}
-                  rows={7}
-                  className="resize-none bg-surface font-sans text-xs"
-                  disabled={isPending}
-                />
-                <p className="text-[11px] text-muted-foreground">
-                  Astuce : vous pouvez aussi dicter votre liste au micro du
-                  clavier sur mobile.
-                </p>
-              </div>
-            )}
-
-            <DialogFooter className="gap-2 sm:gap-2">
+            <div className="shrink-0 flex items-center gap-2 border-t border-line bg-surface px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:justify-end sm:px-6">
               <Button
                 type="button"
                 variant="outline"
-                className="min-h-11 rounded-xl"
+                className="min-h-11 shrink-0 rounded-xl"
                 onClick={() => setOpen(false)}
                 disabled={isPending}
               >
@@ -531,7 +534,7 @@ export function MagicRecipeDialog({
                   (tab === "text" && !textContent.trim()) ||
                   (tab === "photo" && !photoFile)
                 }
-                className="min-h-11 gap-2 rounded-xl"
+                className="min-h-11 flex-1 gap-2 rounded-xl sm:flex-initial"
               >
                 {isPending ? (
                   <>
@@ -554,7 +557,7 @@ export function MagicRecipeDialog({
                   </>
                 )}
               </Button>
-            </DialogFooter>
+            </div>
           </>
         ) : (
           <ImportReviewPanel

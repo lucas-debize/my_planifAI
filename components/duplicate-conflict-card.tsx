@@ -52,19 +52,19 @@ export function DuplicateConflictCard<T extends string>({
   return (
     <div
       className={cn(
-        "flex flex-col gap-3 rounded-2xl border bg-surface p-3.5 shadow-2xs transition-colors sm:p-4",
+        "flex min-w-0 flex-col gap-2.5 rounded-2xl border bg-surface p-3 shadow-2xs transition-colors sm:gap-3 sm:p-4",
         isResolved ? "border-primary/35" : "border-amber-500/40",
         className
       )}
     >
       {/* En-tête : contexte + statut */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="inline-flex items-center rounded-full border border-line bg-bg px-2.5 py-0.5 text-[11px] font-semibold text-ink">
+        <span className="inline-flex max-w-full min-w-0 break-words items-center rounded-full border border-line bg-bg px-2.5 py-0.5 text-[11px] font-semibold text-ink">
           {contextLabel}
         </span>
         <span
           className={cn(
-            "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold",
+            "inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold",
             isResolved
               ? "border-primary/25 bg-primary/10 text-primary"
               : "border-amber-500/35 bg-amber-500/15 text-amber-800 dark:text-amber-300"
@@ -121,9 +121,9 @@ export function DuplicateConflictCard<T extends string>({
                   <span className="shrink-0">{option.icon}</span>
                 ) : null}
                 <span className="min-w-0 flex-1">
-                  <span className="block break-words">{option.label}</span>
+                  <span className="block min-w-0 break-words">{option.label}</span>
                   {option.description ? (
-                    <span className="mt-0.5 block text-[11px] font-normal text-muted-foreground">
+                    <span className="mt-0.5 block min-w-0 break-words text-[11px] font-normal text-muted-foreground">
                       {option.description}
                     </span>
                   ) : null}
@@ -156,7 +156,7 @@ function ComparisonColumn({
   return (
     <div
       className={cn(
-        "flex min-w-0 flex-col gap-2 rounded-xl border p-3",
+        "flex min-w-0 flex-col gap-1.5 rounded-xl border p-2.5 sm:gap-2 sm:p-3",
         variant === "primary"
           ? "border-primary/30 bg-primary/5"
           : "border-line bg-bg/70"
@@ -164,17 +164,17 @@ function ComparisonColumn({
     >
       <span
         className={cn(
-          "text-[10px] font-bold uppercase tracking-wider",
+          "min-w-0 break-words text-[10px] font-bold uppercase tracking-wider",
           variant === "primary" ? "text-primary" : "text-muted-foreground"
         )}
       >
         {label}
       </span>
-      <p className="font-fraunces break-words text-base font-bold leading-snug text-ink">
+      <p className="font-fraunces min-w-0 break-words text-base font-bold leading-snug text-ink">
         {title}
       </p>
-      <div className="mt-0.5 flex flex-col gap-1">
-        <span className="text-[11px] font-semibold text-muted-foreground">
+      <div className="mt-0.5 flex min-w-0 flex-col gap-1">
+        <span className="min-w-0 break-words text-[11px] font-semibold text-muted-foreground">
           Ingrédients ({ingredients.length}) :
         </span>
         {ingredients.length === 0 ? (
@@ -187,7 +187,7 @@ function ComparisonColumn({
               <li
                 key={`${ing.name}-${idx}`}
                 className={cn(
-                  "max-w-full break-words rounded-md border bg-surface px-1.5 py-0.5 text-[11px] font-medium text-ink",
+                  "max-w-full min-w-0 break-words rounded-md border bg-surface px-1.5 py-0.5 text-[11px] font-medium text-ink",
                   variant === "primary"
                     ? "border-primary/20"
                     : "border-line/70"
