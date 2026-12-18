@@ -69,7 +69,7 @@ https://github.com/user-attachments/assets/20f7ae9f-f51c-45ab-a304-f01f58445851
 | **AI Vision & NLP** | Cloudflare Workers AI (`gemma-4-26b`), Google Gemini Flash, OpenAI Vision, Local NLP |
 | **PDF Generation** | [@react-pdf/renderer](https://react-pdf.org/) |
 | **Testing** | [Bun Test](https://bun.sh/) (129 unit tests in ~1.5s) |
-| **Hosting & CI** | [Vercel](https://vercel.com/), GitHub Actions (Automated CI, Migrations & Keepalive) |
+| **Hosting & CI** | [Vercel](https://vercel.com/), GitHub Actions (Automated CI & Migrations), Vercel Cron Jobs (Keepalive) |
 
 
 ## Architecture & Database Schema
@@ -144,7 +144,7 @@ This project is configured to run 100% free with continuous availability:
 * **Database & Auth**: Supabase Free Tier ($0/month)
 * **OAuth**: Google Cloud Console ($0/month)
 * **AI Vision**: Cloudflare Workers Free (10,000 neurons/day) or Google AI Studio Free Tier
-* **Anti-Pause Keepalive**: GitHub Actions Scheduled Ping ($0/month)
+* **Anti-Pause Keepalive**: Vercel Daily Cron Job ($0/month)
 
 ### Step 1: Supabase Setup
 1. Create a free project on [supabase.com](https://supabase.com).
@@ -174,12 +174,15 @@ This project is configured to run 100% free with continuous availability:
    * **Google Cloud Console → Credentials**: add `https://your-domain.vercel.app` to **Authorized JavaScript origins**.
 
 ### Step 4: Supabase Keepalive (Preventing Inactivity Pause)
-Supabase Free pauses projects after 7 days of inactivity. This repository includes `.github/workflows/supabase-keepalive.yml` which pings your database every 3 days:
-1. In your GitHub repository, go to **Settings → Secrets and variables → Actions**.
-2. Add the following repository secrets:
-   * `SUPABASE_URL`: `https://<your-project-id>.supabase.co`
-   * `SUPABASE_ANON_KEY`: Your Supabase anon public key
-3. The keepalive workflow runs automatically every 3 days.
+Supabase Free can pause projects after seven days of low activity. The daily Vercel Cron Job configured in `vercel.json` calls `/api/cron/supabase` during the 04:00 UTC hour. It executes three small PostgreSQL RPC requests through the Supabase Data API using the existing `normalize_ingredient_name` function, verifies their results and leaves application data untouched. This follows [Supabase's guidance](https://supabase.com/docs/guides/platform/free-project-pausing) for regular database activity, though Supabase does not guarantee a precise activity threshold.
+
+1. If your Supabase project is already paused, restore it in the Supabase dashboard.
+2. Generate a random secret with `openssl rand -hex 32` and set `CRON_SECRET` in Vercel's **Production** environment variables. Keep it server-only.
+3. Confirm the two existing Supabase environment variables are set for Production and deploy the updated application. Vercel automatically sends the cron secret in the Authorization header. One daily invocation fits [Vercel Hobby's cron limits](https://vercel.com/docs/schedules/cron-jobs/usage-and-pricing).
+4. Check **Settings → Cron Jobs** in Vercel for the daily job and its invocation logs. A successful invocation returns HTTP 200 after all three database probes succeed. A request without the secret returns 401. Check the Supabase API logs for the three successful `POST /rest/v1/rpc/normalize_ingredient_name` calls after invocation. If the function is missing, verify that the existing Supabase migrations have been applied.
+5. The old GitHub Actions keepalive workflow is retired. Remove its former `SUPABASE_URL` and `SUPABASE_ANON_KEY` repository secrets if no other workflows use them.
+
+The public `/api/health` endpoint reports application availability and integration configuration without triggering provider requests. The authenticated cron endpoint verifies database connectivity.
 
 
 ## Environment Variables Reference
@@ -189,6 +192,7 @@ Supabase Free pauses projects after 7 days of inactivity. This repository includ
 | `NEXT_PUBLIC_SUPABASE_URL` | Yes (Prod) | Client/Server | Supabase project URL (`https://<id>.supabase.co`) |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Yes (Prod) | Client/Server | Supabase public publishable/anon key |
 | `NEXT_PUBLIC_APP_URL` | Yes (Prod) | Client/Server | Public URL used for OAuth redirects and links |
+| `CRON_SECRET` | Yes (Prod) | Server | Random secret authenticating Vercel Cron Jobs |
 | `DEV_AUTH_BYPASS` | No | Server (Dev) | Set to `1` to bypass OAuth and use offline mock user |
 | `CLOUDFLARE_ACCOUNT_ID` | Optional | Server | 32-character Cloudflare account ID for Workers AI |
 | `CLOUDFLARE_API_TOKEN` | Optional | Server | Cloudflare API token with Workers AI permissions |
