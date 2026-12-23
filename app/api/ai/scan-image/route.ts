@@ -1,6 +1,15 @@
 import { NextResponse } from "next/server"
 import { transcribeImageBuffer } from "@/lib/actions/ai"
-import { extractMealsFromText } from "@/lib/ai/recipe-extractor"
+import {
+  extractMealsFromText,
+  extractRecipesFromTextLocal,
+  type ExtractedMealBatch,
+} from "@/lib/ai/recipe-extractor"
+import {
+  RECIPE_VISION_PROMPT,
+  formatExtractedRecipesAsText,
+  parseExtractedRecipesJson,
+} from "@/lib/ai/recipe-ai-extractor"
 import { createClient } from "@/lib/supabase/server"
 
 export const dynamic = "force-dynamic"
@@ -44,6 +53,41 @@ export async function POST(req: Request) {
       if (ext === "png") mimeType = "image/png"
       else if (ext === "webp") mimeType = "image/webp"
       else mimeType = "image/jpeg"
+    }
+
+    if (importMode === "recipe") {
+      const rawResponse = await transcribeImageBuffer(buffer, mimeType, customApiKey, {
+        prompt: RECIPE_VISION_PROMPT,
+        jsonMode: true,
+        maxTokens: 3500,
+      })
+
+      let meals = parseExtractedRecipesJson(rawResponse, "image")
+      if (meals.length === 0) {
+        meals = extractRecipesFromTextLocal(rawResponse, "image").meals
+      }
+      if (meals.length === 0) {
+        return NextResponse.json(
+          {
+            error:
+              "Aucune recette ni aucun plat n'a pu être identifié sur cette photo. Vérifiez la netteté de l'image ou utilisez l'onglet Texte.",
+          },
+          { status: 422 }
+        )
+      }
+
+      const transcribedText = formatExtractedRecipesAsText(meals)
+      const result: ExtractedMealBatch = {
+        kind: meals.length > 1 ? "list" : "single",
+        meals,
+        source: "image",
+      }
+
+      return NextResponse.json({
+        transcribedText,
+        result,
+        recipe: meals[0],
+      })
     }
 
     const transcribedText = await transcribeImageBuffer(buffer, mimeType, customApiKey)

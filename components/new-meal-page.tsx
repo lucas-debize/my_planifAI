@@ -1,13 +1,18 @@
 "use client"
 
+import { useState } from "react"
 import { useRouter } from "next/navigation"
+import { Sparkles } from "lucide-react"
 import { toast } from "sonner"
 import { PageHeader } from "@/components/page-header"
 import { MealForm } from "@/components/meal-form"
+import { MagicRecipeDialog } from "@/components/magic-recipe-dialog"
+import { Button } from "@/components/ui/button"
 import { setSlot } from "@/lib/actions/slots"
 import { parseISODate, slotTitleDate } from "@/lib/dates"
 import { SLOT_LABEL, type SlotKind } from "@/lib/week"
 import type { MealWithIngredients } from "@/lib/domain/meals"
+
 export function NewMealPage({
   initialName,
   date,
@@ -22,16 +27,19 @@ export function NewMealPage({
   existingMeals?: MealWithIngredients[]
 }) {
   const router = useRouter()
-  const isSlot = Boolean(date && (kind === "lunch" || kind === "dinner"))
-  const slotKind = (kind === "lunch" || kind === "dinner" ? kind : null) as SlotKind | null
+  const [magicOpen, setMagicOpen] = useState(false)
+
+  const slotKind: SlotKind | null =
+    kind === "dejeuner" || kind === "diner" ? kind : null
+  const isSlot = Boolean(date && slotKind)
   const parsedDate = date ? parseISODate(date) : null
   const dateLabel = parsedDate ? slotTitleDate(parsedDate) : date
-  const title = isSlot && slotKind && dateLabel
-    ? `Nouvelle idée · ${SLOT_LABEL[slotKind]} · ${dateLabel}`
-    : "Nouvelle idée"
+  const title =
+    isSlot && slotKind && dateLabel
+      ? `Nouvelle idée · ${SLOT_LABEL[slotKind]} · ${dateLabel}`
+      : "Nouvelle idée"
 
-  async function onSaved(saved: MealWithIngredients) {
-    router.refresh()
+  async function assignToSlotOrNavigate(saved: MealWithIngredients) {
     if (isSlot && date && slotKind) {
       try {
         await setSlot({
@@ -49,12 +57,40 @@ export function NewMealPage({
     }
     router.push("/idees")
   }
+
+  async function onSaved(saved: MealWithIngredients) {
+    router.refresh()
+    await assignToSlotOrNavigate(saved)
+  }
+
+  async function handleBatchImported(importedMeals: MealWithIngredients[]) {
+    router.refresh()
+    if (isSlot && date && slotKind && importedMeals.length === 1) {
+      await assignToSlotOrNavigate(importedMeals[0])
+      return
+    }
+    router.push("/idees")
+  }
+
   return (
     <>
       <PageHeader
         title={title}
         backHref={isSlot ? "/semaine" : "/idees"}
         backLabel={isSlot ? "Retour au planning" : "Retour aux idées"}
+        actions={
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setMagicOpen(true)}
+            className="tap-press min-h-10 gap-1.5 rounded-xl border-primary/30 bg-primary/10 px-2.5 text-xs font-semibold text-primary shadow-2xs hover:bg-primary/20 sm:px-3"
+          >
+            <Sparkles className="size-4 shrink-0 text-primary" />
+            <span className="hidden sm:inline">Analyser une recette</span>
+            <span className="sm:hidden">Analyser</span>
+          </Button>
+        }
       />
       <div className="px-4 pb-8 md:max-w-lg md:px-8">
         <MealForm
@@ -66,6 +102,14 @@ export function NewMealPage({
           onSaved={onSaved}
         />
       </div>
+
+      <MagicRecipeDialog
+        open={magicOpen}
+        onOpenChange={setMagicOpen}
+        defaultImportMode="recipe"
+        existingMeals={existingMeals}
+        onBatchImported={handleBatchImported}
+      />
     </>
   )
 }

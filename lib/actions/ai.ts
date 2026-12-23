@@ -11,7 +11,14 @@ import {
   generateBasicRecipesWithFallback,
   type GenerateRecipesResult,
 } from "@/lib/ai/recipe-generator"
+import { extractRecipesFromTextWithFallback } from "@/lib/ai/recipe-ai-extractor"
 import { requireScopedContext } from "@/lib/actions/session"
+
+export type TranscribeImageOptions = {
+  prompt?: string
+  jsonMode?: boolean
+  maxTokens?: number
+}
 
 export type ExtractedImageResult = {
   transcribedText: string
@@ -63,11 +70,40 @@ Pour une case vide, illisible ou barrée, écris "non renseigné" : n'invente au
 Si un jour apparaît une seconde fois en fin de photo, conserve ces lignes à la fin sans les fusionner avec le premier.
 Ignore les annotations hors repas. Ne génère ni recette ni quantité.`
 
+function readOpenAiLikeVisionText(data: unknown): string | undefined {
+  if (typeof data !== "object" || data === null || !("choices" in data) || !Array.isArray(data.choices)) {
+    return undefined
+  }
+  const choice: unknown = data.choices[0]
+  if (typeof choice !== "object" || choice === null) {
+    return undefined
+  }
+  if (
+    "finish_reason" in choice &&
+    typeof choice.finish_reason === "string" &&
+    choice.finish_reason !== "stop"
+  ) {
+    throw new Error("Transcription incomplète : le fournisseur a interrompu la lecture.")
+  }
+  if (!("message" in choice) || typeof choice.message !== "object" || choice.message === null) {
+    return undefined
+  }
+  const message = choice.message
+  if (!("content" in message) || typeof message.content !== "string") {
+    return undefined
+  }
+  const trimmed = message.content.trim()
+  return trimmed.length > 0 ? trimmed : undefined
+}
+
 export async function transcribeImageBuffer(
   buffer: Buffer,
   mimeType: string,
-  customApiKey?: string
+  customApiKey?: string,
+  options?: TranscribeImageOptions
 ): Promise<string> {
+  const prompt = options?.prompt ?? VISION_PROMPT
+
   if (process.env.CLOUDFLARE_API_TOKEN !== undefined || process.env.CLOUDFLARE_ACCOUNT_ID !== undefined) {
     const apiToken = process.env.CLOUDFLARE_API_TOKEN?.trim()
     const accountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim()
@@ -77,10 +113,11 @@ export async function transcribeImageBuffer(
     return transcribeCloudflareImage({
       buffer,
       mimeType,
-      prompt: VISION_PROMPT,
+      prompt,
       accountId,
       apiToken,
       signal: AbortSignal.timeout(45000),
+      maxCompletionTokens: options?.maxTokens ?? 2048,
     })
   }
 
@@ -124,13 +161,14 @@ export async function transcribeImageBuffer(
               contents: [{
                 parts: [
                   { inlineData: { mimeType, data: imageData } },
-                  { text: VISION_PROMPT },
+                  { text: prompt },
                 ],
               }],
               generationConfig: {
-                maxOutputTokens: 4096,
+                maxOutputTokens: Math.max(4096, options?.maxTokens ?? 4096),
                 temperature: 0.1,
                 thinkingConfig: { thinkingLevel: model.thinkingLevel, includeThoughts: false },
+                ...(options?.jsonMode ? { responseMimeType: "application/json" } : {}),
               },
             }),
             signal: AbortSignal.any([deadline, AbortSignal.timeout(20000)]),
@@ -182,7 +220,7 @@ export async function transcribeImageBuffer(
                     content: [
                       {
                         type: "text",
-                        text: VISION_PROMPT,
+                        text: prompt,
                       },
                       {
                         type: "image_url",
@@ -193,20 +231,15 @@ export async function transcribeImageBuffer(
                     ],
                   },
                 ],
-                max_tokens: 3500,
+                max_tokens: options?.maxTokens ?? 3500,
               }),
               signal: AbortSignal.any([deadline, AbortSignal.timeout(35000)]),
             }
           )
 
           if (response.ok) {
-            const data = await response.json()
-            const choice = data?.choices?.[0]
-            if (choice?.finish_reason && choice.finish_reason !== "stop") {
-              throw new Error("Transcription incomplète : le fournisseur a interrompu la lecture.")
-            }
-            const rawContent = choice?.message?.content
-            const text = typeof rawContent === "string" ? rawContent.trim() : undefined
+            const data: unknown = await response.json()
+            const text = readOpenAiLikeVisionText(data)
             if (text) {
               return text
             }
@@ -240,7 +273,7 @@ export async function transcribeImageBuffer(
                   content: [
                     {
                       type: "text",
-                      text: VISION_PROMPT,
+                      text: prompt,
                     },
                     {
                       type: "image_url",
@@ -251,16 +284,17 @@ export async function transcribeImageBuffer(
                   ],
                 },
               ],
-              max_tokens: 2500,
+              ...(options?.jsonMode ? { response_format: { type: "json_object" } } : {}),
+              max_tokens: options?.maxTokens ?? 2500,
             }),
             signal: AbortSignal.any([deadline, AbortSignal.timeout(15000)]),
           })
 
           if (response.ok) {
-            const data = await response.json()
-            const text = data?.choices?.[0]?.message?.content
-            if (typeof text === "string" && text.trim().length > 0) {
-              return text.trim()
+            const data: unknown = await response.json()
+            const text = readOpenAiLikeVisionText(data)
+            if (text) {
+              return text
             }
           }
         } catch {
@@ -345,7 +379,9 @@ export async function extractRecipeAction(input: {
   mode: "text" | "url"
   content: string
   importMode?: "planning" | "recipe"
-}): Promise<ExtractedMealBatch> {
+}): Promise<ExtractedMealBatch & { fallbackNotice?: string }> {
+  await requireScopedContext()
+
   const content = input.content.trim()
   if (!content) {
     throw new Error("Veuillez saisir un texte ou une URL de recette.")
@@ -401,6 +437,17 @@ export async function extractRecipeAction(input: {
           ? err.message
           : "Erreur lors de la récupération de la recette."
       )
+    }
+  }
+
+  if (input.importMode === "recipe") {
+    const { batch, fallbackNotice } = await extractRecipesFromTextWithFallback(content)
+    if (batch.meals.length === 0) {
+      throw new Error("Aucune recette ni aucun plat n'a été détecté dans ce texte.")
+    }
+    return {
+      ...batch,
+      ...(fallbackNotice ? { fallbackNotice } : {}),
     }
   }
 

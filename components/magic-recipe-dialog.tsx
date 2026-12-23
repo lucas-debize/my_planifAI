@@ -2,6 +2,8 @@
 
 import { useRef, useState, useTransition } from "react"
 import {
+  BookOpen,
+  CalendarDays,
   Camera,
   Image as ImageIcon,
   Layers,
@@ -29,6 +31,7 @@ import {
 import { scanImageClient } from "@/lib/ai/client-scan"
 import {
   extractMealsFromText,
+  extractRecipesFromTextLocal,
   type ExtractedRecipe,
 } from "@/lib/ai/recipe-extractor"
 import type { GeneratedDishRecipe } from "@/lib/ai/recipe-generator"
@@ -42,6 +45,8 @@ import { actionErrorMessage } from "@/lib/errors"
 import { normalizeName } from "@/lib/ingredients"
 import { optimizeImageForOcr } from "@/lib/images/optimize"
 import { cn } from "@/lib/utils"
+
+type ImportMode = "planning" | "recipe"
 
 function findGeneratedRecipe(
   recipes: Record<string, GeneratedDishRecipe>,
@@ -142,29 +147,28 @@ export function MagicRecipeDialog({
   onOpenChange: controlledOnOpenChange,
   onBatchImported,
   existingMeals = [],
+  defaultImportMode = "planning",
   trigger,
 }: {
   open?: boolean
   onOpenChange?: (open: boolean) => void
   onBatchImported?: (meals: MealWithIngredients[]) => void
   existingMeals?: MealWithIngredients[]
+  defaultImportMode?: ImportMode
   trigger?: React.ReactNode
 }) {
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false)
   const isControlled = controlledOpen !== undefined
   const open = isControlled ? controlledOpen : uncontrolledOpen
-  const setOpen = (next: boolean) => {
-    if (!isControlled) setUncontrolledOpen(next)
-    controlledOnOpenChange?.(next)
-  }
 
+  const [importMode, setImportMode] = useState<ImportMode>(defaultImportMode)
   const [tab, setTab] = useState<"photo" | "text">("photo")
   const [textContent, setTextContent] = useState("")
   const [photoFile, setPhotoFile] = useState<File | null>(null)
   const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null)
   const [transcribedText, setTranscribedText] = useState("")
 
-  // Étape 2 : Revue des idées détectées
+  // Étape de revue des idées / recettes détectées
   const [reviewItems, setReviewItems] = useState<ReviewDraftItem[] | null>(null)
   const [fallbackNotice, setFallbackNotice] = useState<string | null>(null)
   const [isReExtracting, setIsReExtracting] = useState(false)
@@ -175,8 +179,10 @@ export function MagicRecipeDialog({
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const isReviewStep = reviewItems !== null
+  const isRecipeMode = importMode === "recipe"
 
   function resetAll() {
+    setImportMode(defaultImportMode)
     setTab("photo")
     setTextContent("")
     setPhotoFile(null)
@@ -187,6 +193,13 @@ export function MagicRecipeDialog({
     setFallbackNotice(null)
     setIsReExtracting(false)
     setScanStatus(null)
+  }
+
+  function handleOpenChange(next: boolean) {
+    if (next) setImportMode(defaultImportMode)
+    if (!isControlled) setUncontrolledOpen(next)
+    controlledOnOpenChange?.(next)
+    if (!next) resetAll()
   }
 
   async function handleFileSelected(file: File | undefined) {
@@ -214,6 +227,25 @@ export function MagicRecipeDialog({
 
       startTransition(async () => {
         try {
+          if (importMode === "recipe") {
+            setScanStatus("Lecture des recettes...")
+            const formData = new FormData()
+            formData.append("image", photoFile)
+            formData.append("importMode", "recipe")
+            const result = await scanImageClient(formData, (percent, label) => {
+              setScanStatus(`${label} (${percent}%)`)
+            })
+
+            setTranscribedText(result.transcribedText)
+            const draftItems = createReviewDraftItems(result.result.meals)
+            setReviewItems(draftItems)
+            setFallbackNotice(null)
+            toast.success(
+              `${draftItems.length} recette${draftItems.length > 1 ? "s" : ""} extraite${draftItems.length > 1 ? "s" : ""}`
+            )
+            return
+          }
+
           setScanStatus("1/2 Lecture du planning...")
           const formData = new FormData()
           formData.append("image", photoFile)
@@ -243,12 +275,32 @@ export function MagicRecipeDialog({
 
     const content = textContent.trim()
     if (!content) {
-      toast.error("Veuillez saisir vos idées de repas ou coller votre liste.")
+      toast.error(
+        isRecipeMode
+          ? "Veuillez saisir ou coller une ou plusieurs recettes."
+          : "Veuillez saisir vos idées de repas ou coller votre liste."
+      )
       return
     }
 
     startTransition(async () => {
       try {
+        if (importMode === "recipe") {
+          setScanStatus("Analyse des recettes...")
+          const batch = await extractRecipeAction({
+            mode: "text",
+            content,
+            importMode: "recipe",
+          })
+          const draftItems = createReviewDraftItems(batch.meals)
+          setReviewItems(draftItems)
+          setFallbackNotice(batch.fallbackNotice ?? null)
+          toast.success(
+            `${draftItems.length} recette${draftItems.length > 1 ? "s" : ""} extraite${draftItems.length > 1 ? "s" : ""}`
+          )
+          return
+        }
+
         setScanStatus("1/2 Lecture de votre liste...")
         const batch = await extractRecipeAction({
           mode: "text",
@@ -275,6 +327,22 @@ export function MagicRecipeDialog({
     if (!trimmed) return
     setIsReExtracting(true)
     try {
+      if (importMode === "recipe") {
+        const batch = extractRecipesFromTextLocal(trimmed, "image")
+        if (batch.meals.length === 0) {
+          toast.error("Aucune recette détectée dans le texte corrigé.")
+          return
+        }
+        const draftItems = createReviewDraftItems(batch.meals)
+        setTranscribedText(trimmed)
+        setReviewItems(draftItems)
+        setFallbackNotice(null)
+        toast.success(
+          `Recettes ré-extraites : ${draftItems.length} recette${draftItems.length > 1 ? "s" : ""} détectée${draftItems.length > 1 ? "s" : ""}`
+        )
+        return
+      }
+
       const batch = extractMealsFromText(trimmed, "image", "list", {
         splitCompoundDishes: true,
       })
@@ -296,14 +364,24 @@ export function MagicRecipeDialog({
     }
   }
 
+  const dialogTitle = isReviewStep
+    ? isRecipeMode
+      ? "Revue des recettes extraites"
+      : "Revue des idées détectées"
+    : isRecipeMode
+      ? "Analyser une ou plusieurs recettes"
+      : "Scanner un planning papier"
+
+  const dialogDescription = isReviewStep
+    ? isRecipeMode
+      ? "Vérifiez les titres et ingrédients extraits, puis tranchez les éventuels doublons avant d'enregistrer dans votre carnet."
+      : "Vérifiez vos idées, réunissez les plats composés et tranchez les doublons avant d'enregistrer dans votre carnet."
+    : isRecipeMode
+      ? "Photographiez une fiche recette ou collez un texte contenant une ou plusieurs recettes avec leurs ingrédients."
+      : "Importez un planning papier ou une liste de repas dans votre carnet d'idées, avec recettes basiques modifiables et gestion des doublons."
+
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next)
-        if (!next) resetAll()
-      }}
-    >
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       {trigger ? (
         <DialogTrigger asChild>{trigger}</DialogTrigger>
       ) : !isControlled ? (
@@ -315,7 +393,7 @@ export function MagicRecipeDialog({
             className="tap-press min-h-11 gap-1.5 rounded-xl border-primary/30 bg-primary/10 text-xs font-semibold text-primary shadow-2xs transition-all hover:bg-primary/20 sm:text-sm"
           >
             <Camera className="size-4 text-primary" />
-            <span>Scanner un planning</span>
+            <span>Analyser planning / recettes</span>
           </Button>
         </DialogTrigger>
       ) : null}
@@ -329,20 +407,18 @@ export function MagicRecipeDialog({
             <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
               {isReviewStep ? (
                 <Layers className="size-4" />
+              ) : isRecipeMode ? (
+                <BookOpen className="size-4" />
               ) : (
                 <Camera className="size-4" />
               )}
             </div>
             <div className="min-w-0">
               <DialogTitle className="font-fraunces text-lg text-ink">
-                {isReviewStep
-                  ? "Revue des idées détectées"
-                  : "Scanner un planning papier"}
+                {dialogTitle}
               </DialogTitle>
               <DialogDescription className="text-xs text-muted-foreground">
-                {isReviewStep
-                  ? "Vérifiez vos idées, ajustez les recettes basiques générées et tranchez les doublons avant d'enregistrer dans votre carnet."
-                  : "Importez un planning papier ou une liste de repas dans votre carnet d'idées, avec recettes basiques modifiables et gestion des doublons."}
+                {dialogDescription}
               </DialogDescription>
             </div>
           </div>
@@ -350,8 +426,77 @@ export function MagicRecipeDialog({
 
         {!isReviewStep ? (
           <>
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 flex flex-col gap-4">
-              {/* Onglets Photo de planning (défaut) vs Texte / Liste */}
+            <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6">
+              {/* Sélecteur de mode : Planning vs Recette(s) */}
+              <div
+                role="radiogroup"
+                aria-label="Type de contenu à importer"
+                className="grid grid-cols-2 gap-2"
+              >
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={importMode === "planning"}
+                  disabled={isPending}
+                  onClick={() => setImportMode("planning")}
+                  className={cn(
+                    "tap-press flex min-h-16 flex-col items-start gap-1 rounded-xl border p-3 text-left transition-all",
+                    importMode === "planning"
+                      ? "border-primary bg-primary/8 shadow-2xs"
+                      : "border-line bg-bg/60 hover:bg-muted/50"
+                  )}
+                >
+                  <div className="flex items-center gap-1.5">
+                    <CalendarDays
+                      className={cn(
+                        "size-4 shrink-0",
+                        importMode === "planning"
+                          ? "text-primary"
+                          : "text-muted-foreground"
+                      )}
+                    />
+                    <span className="font-fraunces text-sm font-bold text-ink">
+                      Planning
+                    </span>
+                  </div>
+                  <span className="text-[11px] leading-snug text-muted-foreground">
+                    Semainier papier ou liste de plats
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={importMode === "recipe"}
+                  disabled={isPending}
+                  onClick={() => setImportMode("recipe")}
+                  className={cn(
+                    "tap-press flex min-h-16 flex-col items-start gap-1 rounded-xl border p-3 text-left transition-all",
+                    importMode === "recipe"
+                      ? "border-primary bg-primary/8 shadow-2xs"
+                      : "border-line bg-bg/60 hover:bg-muted/50"
+                  )}
+                >
+                  <div className="flex items-center gap-1.5">
+                    <BookOpen
+                      className={cn(
+                        "size-4 shrink-0",
+                        importMode === "recipe"
+                          ? "text-primary"
+                          : "text-muted-foreground"
+                      )}
+                    />
+                    <span className="font-fraunces text-sm font-bold text-ink">
+                      Recette(s)
+                    </span>
+                  </div>
+                  <span className="text-[11px] leading-snug text-muted-foreground">
+                    1 ou plusieurs recettes avec ingrédients
+                  </span>
+                </button>
+              </div>
+
+              {/* Onglets Photo vs Texte */}
               <div className="grid grid-cols-2 rounded-xl bg-muted/60 p-1 text-xs font-medium">
                 <button
                   type="button"
@@ -365,7 +510,7 @@ export function MagicRecipeDialog({
                 >
                   <Camera className="size-3.5 shrink-0" />
                   <span className="truncate whitespace-nowrap">
-                    Photo de planning
+                    {isRecipeMode ? "Photo de recette(s)" : "Photo de planning"}
                   </span>
                 </button>
                 <button
@@ -380,7 +525,7 @@ export function MagicRecipeDialog({
                 >
                   <TextQuote className="size-3.5 shrink-0" />
                   <span className="truncate whitespace-nowrap">
-                    Texte / Liste
+                    {isRecipeMode ? "Texte de recette(s)" : "Texte / Liste"}
                   </span>
                 </button>
               </div>
@@ -413,7 +558,11 @@ export function MagicRecipeDialog({
                     <div className="relative flex flex-col items-center gap-2 rounded-xl border border-line bg-bg/60 p-3">
                       <img
                         src={photoPreviewUrl}
-                        alt="Aperçu du planning"
+                        alt={
+                          isRecipeMode
+                            ? "Aperçu de la recette"
+                            : "Aperçu du planning"
+                        }
                         className="max-h-52 w-auto rounded-lg object-contain shadow-xs"
                       />
                       <div className="flex max-w-full items-center gap-2 text-xs text-muted-foreground">
@@ -458,15 +607,22 @@ export function MagicRecipeDialog({
                   ) : (
                     <div className="flex flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed border-line bg-bg/50 p-6 text-center">
                       <div className="flex size-12 items-center justify-center rounded-full bg-primary/10 text-primary">
-                        <Camera className="size-6" />
+                        {isRecipeMode ? (
+                          <BookOpen className="size-6" />
+                        ) : (
+                          <Camera className="size-6" />
+                        )}
                       </div>
                       <div>
                         <p className="text-sm font-medium text-ink">
-                          Photographiez votre planning papier
+                          {isRecipeMode
+                            ? "Photographiez une page ou fiche recette"
+                            : "Photographiez votre planning papier"}
                         </p>
                         <p className="mt-0.5 text-xs text-muted-foreground">
-                          Semainier manuscrit, feuille sur le frigo ou liste de
-                          plats.
+                          {isRecipeMode
+                            ? "Livre de cuisine, fiche manuscrite ou capture d'écran (1 ou plusieurs recettes)."
+                            : "Semainier manuscrit, feuille sur le frigo ou liste de plats."}
                         </p>
                       </div>
                       <div className="flex flex-wrap justify-center gap-2 pt-1">
@@ -503,14 +659,19 @@ export function MagicRecipeDialog({
                   <Textarea
                     value={textContent}
                     onChange={(e) => setTextContent(e.target.value)}
-                    placeholder={`Collez ou dictez un planning ou une liste d'idées de plats...\n\nExemples :\nLundi midi : Haricots verts / Poisson\nLundi soir : Pizza maison\nMardi midi : Lasagnes\nMardi soir : Quiche aux poireaux`}
-                    rows={7}
+                    placeholder={
+                      isRecipeMode
+                        ? `Collez une ou plusieurs recettes avec leurs ingrédients...\n\nExemple :\nQuiche aux poireaux\n- 1 pâte brisée\n- 3 poireaux\n- 3 oeufs\n- 20 cl crème fraîche\n\nPâtes carbonara\n- 400 g pâtes\n- 200 g lardons\n- 3 oeufs\n- 80 g parmesan`
+                        : `Collez ou dictez un planning ou une liste d'idées de plats...\n\nExemples :\nLundi midi : Haricots verts / Poisson\nLundi soir : Pizza maison\nMardi midi : Lasagnes\nMardi soir : Quiche aux poireaux`
+                    }
+                    rows={8}
                     className="resize-none bg-surface font-sans text-xs"
                     disabled={isPending}
                   />
                   <p className="text-[11px] text-muted-foreground">
-                    Astuce : vous pouvez aussi dicter votre liste au micro du
-                    clavier sur mobile.
+                    {isRecipeMode
+                      ? "Astuce : vous pouvez coller plusieurs recettes à la suite, leurs ingrédients et quantités seront conservés."
+                      : "Astuce : vous pouvez aussi dicter votre liste au micro du clavier sur mobile."}
                   </p>
                 </div>
               )}
@@ -521,7 +682,7 @@ export function MagicRecipeDialog({
                 type="button"
                 variant="outline"
                 className="min-h-11 shrink-0 rounded-xl"
-                onClick={() => setOpen(false)}
+                onClick={() => handleOpenChange(false)}
                 disabled={isPending}
               >
                 Annuler
@@ -541,18 +702,22 @@ export function MagicRecipeDialog({
                     <Loader2 className="size-4 animate-spin" />
                     <span>
                       {scanStatus ||
-                        (tab === "photo"
-                          ? "1/2 Lecture du planning..."
-                          : "Extraction des plats...")}
+                        (isRecipeMode
+                          ? "Analyse des recettes..."
+                          : tab === "photo"
+                            ? "1/2 Lecture du planning..."
+                            : "Extraction des plats...")}
                     </span>
                   </>
                 ) : (
                   <>
                     <Sparkles className="size-4" />
                     <span>
-                      {tab === "photo"
-                        ? "Analyser le planning"
-                        : "Extraire les idées"}
+                      {isRecipeMode
+                        ? "Analyser les recettes"
+                        : tab === "photo"
+                          ? "Analyser le planning"
+                          : "Extraire les idées"}
                     </span>
                   </>
                 )}
@@ -561,6 +726,7 @@ export function MagicRecipeDialog({
           </>
         ) : (
           <ImportReviewPanel
+            importKind={importMode}
             items={reviewItems}
             existingMeals={existingMeals}
             fallbackNotice={fallbackNotice}
@@ -576,8 +742,7 @@ export function MagicRecipeDialog({
               if (meals.length > 0) {
                 onBatchImported?.(meals)
               }
-              setOpen(false)
-              resetAll()
+              handleOpenChange(false)
             }}
           />
         )}

@@ -4,9 +4,11 @@ import {
   computeMealSimilarityScore,
   findBestSimilarMeal,
 } from "@/lib/domain/meal-similarity"
-import type { MealWithIngredients } from "@/lib/domain/meals"
+import type { MealOrigin, MealWithIngredients } from "@/lib/domain/meals"
 
 export type ReviewRecipeSource = "ai" | "default" | "extracted" | "none"
+
+export type ReviewStep = "reunite_and_edit" | "resolve_conflicts"
 
 export type ReviewIngredient = {
   name: string
@@ -23,6 +25,7 @@ export type ReviewDraftItem = {
   sourceGroupLabel?: string
   occurrences: number
   mergedFrom?: ReviewDraftItem[]
+  origin?: MealOrigin
 }
 
 export type ReviewRecipeInput = {
@@ -33,6 +36,7 @@ export type ReviewRecipeInput = {
   sourceGroupId?: string
   sourceGroupLabel?: string
   occurrences?: number
+  origin?: MealOrigin
 }
 
 export type IntraScanDecision = "keep_first" | "replace_with_second" | "keep_both"
@@ -61,6 +65,7 @@ export type ImportCommitPlan = {
   toCreate: {
     name: string
     ingredientNames: { name: string; quantity?: string | null }[]
+    origin?: MealOrigin
   }[]
   toUpdate: {
     id: string
@@ -115,8 +120,68 @@ export function createReviewDraftItems(
     if (meal.sourceGroupLabel !== undefined) {
       item.sourceGroupLabel = meal.sourceGroupLabel
     }
+    if (meal.origin !== undefined) {
+      item.origin = meal.origin
+    }
     return item
   })
+}
+
+export function getEffectiveReviewStep(
+  requestedStep: ReviewStep,
+  conflictCount: number
+): ReviewStep {
+  if (conflictCount <= 0) return "reunite_and_edit"
+  return requestedStep
+}
+
+export function pruneDecisionsForItems(
+  items: readonly ReviewDraftItem[],
+  decisions: ImportDecisions
+): ImportDecisions {
+  const validIds = new Set(items.map((item) => item.id))
+  const next: ImportDecisions = {}
+  for (const [key, decision] of Object.entries(decisions)) {
+    const parts = key.split(":")
+    if (parts.length !== 3) continue
+    const [prefix, firstId, secondId] = parts
+    if (prefix === "intra") {
+      if (validIds.has(firstId) && validIds.has(secondId)) {
+        next[key] = decision
+      }
+    } else if (prefix === "catalog") {
+      if (validIds.has(firstId)) {
+        next[key] = decision
+      }
+    }
+  }
+  return next
+}
+
+export function clearDecisionsForItemIds(
+  itemIds: readonly string[],
+  decisions: ImportDecisions
+): ImportDecisions {
+  const cleared = new Set(itemIds)
+  if (cleared.size === 0) return { ...decisions }
+  const next: ImportDecisions = {}
+  for (const [key, decision] of Object.entries(decisions)) {
+    const parts = key.split(":")
+    if (parts.length === 3) {
+      const [prefix, firstId, secondId] = parts
+      if (
+        prefix === "intra" &&
+        (cleared.has(firstId) || cleared.has(secondId))
+      ) {
+        continue
+      }
+      if (prefix === "catalog" && cleared.has(firstId)) {
+        continue
+      }
+    }
+    next[key] = decision
+  }
+  return next
 }
 
 export function detectImportConflicts(
@@ -327,6 +392,12 @@ export function reuniteReviewItems(
     }
   }
 
+  if (selected.some((item) => item.origin !== undefined)) {
+    mergedItem.origin = selected.some((item) => item.origin === "user")
+      ? "user"
+      : "ai"
+  }
+
   const nextItems: ReviewDraftItem[] = []
   for (let i = 0; i < items.length; i++) {
     if (i === earliestIndex) {
@@ -403,6 +474,7 @@ export function buildImportCommitPlan(
       quantity: ing.quantity ?? null,
     }))
 
+    const originField = item.origin ? { origin: item.origin } : {}
     const catalogConflict = catalogConflictsByItemId.get(item.id)
     if (catalogConflict) {
       const decision = decisions[catalogConflict.key]
@@ -418,12 +490,14 @@ export function buildImportCommitPlan(
         toCreate.push({
           name: trimmedTitle,
           ingredientNames,
+          ...originField,
         })
       }
     } else {
       toCreate.push({
         name: trimmedTitle,
         ingredientNames,
+        ...originField,
       })
     }
   }

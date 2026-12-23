@@ -7,6 +7,7 @@ export type CloudflareVisionInput = {
   accountId: string
   apiToken: string
   signal: AbortSignal
+  maxCompletionTokens?: number
 }
 
 export type CloudflareTextInput = {
@@ -200,6 +201,7 @@ export async function transcribeCloudflareImage({
   accountId,
   apiToken,
   signal,
+  maxCompletionTokens,
 }: CloudflareVisionInput): Promise<string> {
   const normalizedMimeType = mimeType.trim() || "image/jpeg"
   return runCloudflareChatCompletion({
@@ -218,7 +220,7 @@ export async function transcribeCloudflareImage({
     accountId,
     apiToken,
     signal,
-    maxCompletionTokens: 2048,
+    maxCompletionTokens: maxCompletionTokens ?? 2048,
     temperature: 0,
   })
 }

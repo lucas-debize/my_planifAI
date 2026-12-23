@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from "bun:test"
-import { extractRecipeFromImageAction } from "@/lib/actions/ai"
+import { extractRecipeFromImageAction, transcribeImageBuffer } from "@/lib/actions/ai"
 import { parsePlanningToWeekSlots } from "@/lib/ai/recipe-extractor"
+import { RECIPE_VISION_PROMPT } from "@/lib/ai/recipe-ai-extractor"
 
 describe("Extraction d'images de planning repas (AI Vision)", () => {
   const originalEnv = { ...process.env }
@@ -381,5 +382,86 @@ Lundi soir : Omelette aux champignons`
     await expect(extractRecipeFromImageAction(formData)).rejects.toThrow(/quota/i)
     expect(cloudflareAttempts).toBe(1)
     expect(geminiAttempts).toBe(0)
+  })
+
+  it("transmet le prompt recette et responseMimeType application/json à Gemini via transcribeImageBuffer", async () => {
+    process.env.GEMINI_API_KEY = "test-gemini-key"
+    let sentPrompt: string | undefined
+    let sentMimeType: string | undefined
+
+    globalThis.fetch = async (url: string | URL | Request, init?: RequestInit) => {
+      if (url.toString().includes("generativelanguage.googleapis.com") && typeof init?.body === "string") {
+        const payload: unknown = JSON.parse(init.body)
+        if (typeof payload === "object" && payload !== null) {
+          if (
+            "generationConfig" in payload &&
+            typeof payload.generationConfig === "object" &&
+            payload.generationConfig !== null &&
+            "responseMimeType" in payload.generationConfig &&
+            typeof payload.generationConfig.responseMimeType === "string"
+          ) {
+            sentMimeType = payload.generationConfig.responseMimeType
+          }
+          if ("contents" in payload && Array.isArray(payload.contents)) {
+            const firstContent: unknown = payload.contents[0]
+            if (
+              typeof firstContent === "object" &&
+              firstContent !== null &&
+              "parts" in firstContent &&
+              Array.isArray(firstContent.parts)
+            ) {
+              for (const part of firstContent.parts) {
+                if (
+                  typeof part === "object" &&
+                  part !== null &&
+                  "text" in part &&
+                  typeof part.text === "string"
+                ) {
+                  sentPrompt = part.text
+                }
+              }
+            }
+          }
+        }
+
+        return Response.json({
+          candidates: [
+            {
+              finishReason: "STOP",
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      recipes: [
+                        {
+                          title: "Crêpes",
+                          ingredients: [{ name: "Farine", quantity: "250g" }],
+                        },
+                      ],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        })
+      }
+      return new Response("Not found", { status: 404 })
+    }
+
+    const raw = await transcribeImageBuffer(
+      Buffer.from("fake-image"),
+      "image/jpeg",
+      undefined,
+      {
+        prompt: RECIPE_VISION_PROMPT,
+        jsonMode: true,
+        maxTokens: 3500,
+      }
+    )
+
+    expect(sentPrompt).toBe(RECIPE_VISION_PROMPT)
+    expect(sentMimeType).toBe("application/json")
+    expect(raw).toContain("Crêpes")
   })
 })

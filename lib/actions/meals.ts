@@ -1,14 +1,17 @@
 "use server"
 
 import {
+  createMeals as createMealsDomain,
   deleteAllMeals as deleteAllMealsDomain,
   deleteMeal as deleteMealDomain,
   getMeal as getMealDomain,
   listMeals as listMealsDomain,
+  listMealsByIds as listMealsByIdsDomain,
   listPersonalMeals as listPersonalMealsDomain,
   mergeMeals as mergeMealsDomain,
   upsertMeal as upsertMealDomain,
   copyMeal as copyMealDomain,
+  type MealOrigin,
   type MealScope,
   type MealWithIngredients,
   type UpsertMealIngredientInput,
@@ -90,7 +93,11 @@ export async function batchCreateMealsAction(
 }
 
 export async function commitReviewedIdeasAction(input: {
-  toCreate: { name: string; ingredientNames: UpsertMealIngredientInput[] }[]
+  toCreate: {
+    name: string
+    ingredientNames: UpsertMealIngredientInput[]
+    origin?: MealOrigin
+  }[]
   toUpdate: {
     id: string
     name: string
@@ -131,13 +138,23 @@ export async function commitReviewedIdeasAction(input: {
     meals.push(updated)
   }
 
-  for (const item of input.toCreate) {
-    const created = await upsertMealDomain(supabase, mealScope, {
-      name: item.name,
-      ingredientNames: item.ingredientNames,
-      origin: "ai",
-    })
-    meals.push(created)
+  if (input.toCreate.length > 0) {
+    const createdRefs = await createMealsDomain(
+      supabase,
+      mealScope,
+      input.toCreate.map((item) => ({
+        name: item.name,
+        ingredientNames: item.ingredientNames,
+        origin: item.origin ?? "ai",
+      })),
+      { allowDuplicates: true }
+    )
+    const createdMeals = await listMealsByIdsDomain(
+      supabase,
+      mealScope,
+      createdRefs.map((ref) => ref.id)
+    )
+    meals.push(...createdMeals)
   }
 
   revalidateApp()

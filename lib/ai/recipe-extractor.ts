@@ -1587,6 +1587,445 @@ export type ParsedWeekSlot = {
   mealName: string
 }
 
+const NO_INGREDIENT_PLACEHOLDER_REGEX =
+  /^\(?\s*aucun\s+ingr[eé]dient\s+renseign[eé]\s*\)?$/i
+
+const HORIZONTAL_SEPARATOR_REGEX = /^(?:-{3,}|={3,})$/
+
+const RECIPE_MARKDOWN_HEADING_REGEX = /^#{1,3}\s+\S/
+
+const RECIPE_SECTION_SUBHEADER_REGEX =
+  /^(?:ingr[eé]dients?|pr[eé]paration|[eé]tapes?|instructions?|cuisson|progression|marche\s+à\s+suivre|repos|mat[eé]riel|ustensiles?|notes?|conseils?|astuces?)\b/i
+
+const RECIPE_METADATA_LINE_REGEX =
+  /^(?:pour\s+\d+|temps\s+de|pr[eé]paration\s*:|cuisson\s*:|repos\s*:|difficult[eé]|portions?\s*:|recette\s*:?$)/i
+
+const RECIPE_INSTRUCTION_START_REGEX =
+  /^(?:faire|m[eé]langer|couper|verser|enfourner|cuire|ajouter|pr[eé]chauffer|[eé]plucher|laver|mettre|laisser|servir|battre|chauffer|r[eé]server|incorporer|d[eé]couper|hacher|[eé]mincer|mixer|assaisonner|saler|poivrer)\b/i
+
+function stripMarkdownWrapper(line: string): string {
+  return line.trim().replace(/^[#*_\s]+|[#*_\s]+$/g, "").trim()
+}
+
+function isIngredientHeaderLine(line: string): boolean {
+  return /^ingr[eé]dients?\b/i.test(stripMarkdownWrapper(line))
+}
+
+function isStopSectionLine(line: string): boolean {
+  return /^(?:pr[eé]paration|[eé]tapes?|instructions?|cuisson|progression|marche\s+à\s+suivre)\b/i.test(
+    stripMarkdownWrapper(line)
+  )
+}
+
+function isRecipeMarkdownHeading(line: string): boolean {
+  const trimmed = line.trim()
+  if (!RECIPE_MARKDOWN_HEADING_REGEX.test(trimmed)) return false
+  const cleaned = stripMarkdownWrapper(trimmed)
+  if (!cleaned) return false
+  return !RECIPE_SECTION_SUBHEADER_REGEX.test(cleaned)
+}
+
+function isCandidateTitleBeforeIngredients(line: string): boolean {
+  const trimmed = line.trim()
+  if (!trimmed) return false
+  if (/^[-*•+–—]/.test(trimmed) || /^\d+[.)\]]\s/.test(trimmed)) return false
+  if (HORIZONTAL_SEPARATOR_REGEX.test(trimmed)) return false
+
+  const cleaned = stripMarkdownWrapper(trimmed)
+  if (cleaned.length < 2 || cleaned.length > 80) return false
+  if (RECIPE_SECTION_SUBHEADER_REGEX.test(cleaned)) return false
+  if (RECIPE_METADATA_LINE_REGEX.test(cleaned)) return false
+  if (cleaned.includes(". ") || /[.!?]$/.test(cleaned)) return false
+  if (RECIPE_INSTRUCTION_START_REGEX.test(cleaned)) return false
+  return true
+}
+
+function normalizeBlockForSingleRecipeParser(lines: readonly string[]): string {
+  const normalized: string[] = []
+  for (const line of lines) {
+    const trimmed = line.trim()
+    if (!trimmed) continue
+    if (HORIZONTAL_SEPARATOR_REGEX.test(trimmed)) continue
+    if (NO_INGREDIENT_PLACEHOLDER_REGEX.test(trimmed)) continue
+
+    if (isIngredientHeaderLine(trimmed) || isStopSectionLine(trimmed)) {
+      normalized.push(stripMarkdownWrapper(trimmed))
+    } else {
+      normalized.push(trimmed)
+    }
+  }
+  return normalized.join("\n")
+}
+
+function splitLinesByIngredientHeaders(lines: readonly string[]): string[][] | null {
+  const headerIndices: number[] = []
+  for (let i = 0; i < lines.length; i++) {
+    if (isIngredientHeaderLine(lines[i])) {
+      headerIndices.push(i)
+    }
+  }
+  if (headerIndices.length < 2) return null
+
+  const splitPoints: number[] = [0]
+  for (let h = 1; h < headerIndices.length; h++) {
+    const headerIdx = headerIndices[h]
+    const minSearchIdx = headerIndices[h - 1] + 1
+    let splitIdx = headerIdx
+
+    for (let cursor = headerIdx - 1; cursor >= minSearchIdx; cursor--) {
+      const candidate = lines[cursor].trim()
+      if (!candidate) continue
+      if (RECIPE_METADATA_LINE_REGEX.test(stripMarkdownWrapper(candidate))) continue
+      if (isCandidateTitleBeforeIngredients(candidate)) {
+        splitIdx = cursor
+      }
+      break
+    }
+
+    const lastSplit = splitPoints[splitPoints.length - 1]
+    if (splitIdx > lastSplit) {
+      splitPoints.push(splitIdx)
+    }
+  }
+
+  if (splitPoints.length < 2) return null
+
+  const blocks: string[][] = []
+  for (let i = 0; i < splitPoints.length; i++) {
+    const start = splitPoints[i]
+    const end = i + 1 < splitPoints.length ? splitPoints[i + 1] : lines.length
+    blocks.push(lines.slice(start, end))
+  }
+  return blocks
+}
+
+function isJsonPayload(text: string): boolean {
+  const stripped = text
+    .trim()
+    .replace(/^```(?:json)?\s*\r?\n?/i, "")
+    .replace(/\r?\n?```$/i, "")
+    .trim()
+  if (!stripped.startsWith("{") || !stripped.endsWith("}")) {
+    return false
+  }
+  try {
+    const parsed: unknown = JSON.parse(stripped)
+    return typeof parsed === "object" && parsed !== null
+  } catch {
+    return false
+  }
+}
+
+function parseBlockAsLocalRecipe(
+  blockLines: readonly string[],
+  source: "text" | "image"
+): ExtractedRecipe | null {
+  const normalized = normalizeBlockForSingleRecipeParser(blockLines)
+  if (!normalized) return null
+
+  const parsed = parseSingleRecipe(normalized, source)
+  if (
+    !parsed.title ||
+    (parsed.title === "Nouvelle recette" && parsed.detailedIngredients.length === 0)
+  ) {
+    return null
+  }
+
+  return {
+    ...parsed,
+    source,
+    isDefaultRecipe: false,
+    recipeSource: parsed.detailedIngredients.length > 0 ? "extracted" : "none",
+  }
+}
+
+/**
+ * Extrait 1 à N recettes localement (sans appel IA) sans jamais inventer
+ * d'ingrédients par défaut pour les plats sans ingrédients.
+ */
+export function extractRecipesFromTextLocal(
+  rawText: string,
+  source: "text" | "image" = "text"
+): ExtractedMealBatch {
+  const trimmed = rawText.trim()
+  if (!trimmed || isJsonPayload(trimmed)) {
+    return { kind: "single", meals: [], source }
+  }
+
+  const rawLines = trimmed.split(/\r?\n/)
+
+  // 1. Marqueurs explicites === PLAT : Titre ===
+  const hasPlatMarkers = rawLines.some((line) => PLAT_MARKER_REGEX.test(line.trim()))
+  if (hasPlatMarkers) {
+    const blocks: { title: string; lines: string[] }[] = []
+    let current: { title: string; lines: string[] } | null = null
+
+    for (const line of rawLines) {
+      const t = line.trim()
+      const match = t.match(PLAT_MARKER_REGEX)
+      if (match) {
+        if (current) blocks.push(current)
+        const rawTitle = match[1].replace(/[*#_]/g, "").trim()
+        const cleanedTitle = cleanDishName(rawTitle) || displayName(rawTitle)
+        current = { title: cleanedTitle, lines: [] }
+        continue
+      }
+      if (!current) continue
+      if (!t || NO_INGREDIENT_PLACEHOLDER_REGEX.test(t)) continue
+      current.lines.push(t)
+    }
+    if (current) blocks.push(current)
+
+    const meals: ExtractedRecipe[] = []
+    for (const block of blocks) {
+      if (!block.title || block.title.length < 2) continue
+
+      const normalizedBlock = normalizeBlockForSingleRecipeParser(block.lines)
+      const parsed = normalizedBlock
+        ? parseSingleRecipe(
+            block.title.length >= 3 ? `${block.title}\n${normalizedBlock}` : normalizedBlock,
+            source
+          )
+        : null
+
+      const detailedIngredients = parsed?.detailedIngredients ?? []
+      const ingredients = parsed?.ingredients ?? []
+
+      meals.push({
+        title: block.title,
+        ingredients,
+        detailedIngredients,
+        source,
+        isDefaultRecipe: false,
+        recipeSource: detailedIngredients.length > 0 ? "extracted" : "none",
+      })
+    }
+
+    return {
+      kind: meals.length > 1 ? "list" : "single",
+      meals,
+      source,
+    }
+  }
+
+  // 2. Frontières multi-recettes dans du texte brut
+  // (a) >= 2 titres markdown (# / ## / ###) hors sous-sections
+  const headingIndices: number[] = []
+  for (let i = 0; i < rawLines.length; i++) {
+    if (isRecipeMarkdownHeading(rawLines[i])) {
+      headingIndices.push(i)
+    }
+  }
+
+  if (headingIndices.length >= 2) {
+    const meals: ExtractedRecipe[] = []
+    for (let i = 0; i < headingIndices.length; i++) {
+      const start = headingIndices[i]
+      const end = i + 1 < headingIndices.length ? headingIndices[i + 1] : rawLines.length
+      const recipe = parseBlockAsLocalRecipe(rawLines.slice(start, end), source)
+      if (recipe) meals.push(recipe)
+    }
+    if (meals.length > 0) {
+      return {
+        kind: meals.length > 1 ? "list" : "single",
+        meals,
+        source,
+      }
+    }
+  }
+
+  // (b) Séparateurs horizontaux (--- / ===)
+  if (rawLines.some((line) => HORIZONTAL_SEPARATOR_REGEX.test(line.trim()))) {
+    const chunks: string[][] = []
+    let currentChunk: string[] = []
+    for (const line of rawLines) {
+      if (HORIZONTAL_SEPARATOR_REGEX.test(line.trim())) {
+        if (currentChunk.some((l) => l.trim().length > 0)) {
+          chunks.push(currentChunk)
+        }
+        currentChunk = []
+      } else {
+        currentChunk.push(line)
+      }
+    }
+    if (currentChunk.some((l) => l.trim().length > 0)) {
+      chunks.push(currentChunk)
+    }
+
+    if (chunks.length >= 2) {
+      const expandedBlocks: string[][] = []
+      for (const chunk of chunks) {
+        const subBlocks = splitLinesByIngredientHeaders(chunk)
+        if (subBlocks) {
+          expandedBlocks.push(...subBlocks)
+        } else {
+          expandedBlocks.push(chunk)
+        }
+      }
+
+      const parsedMeals = expandedBlocks
+        .map((block) => parseBlockAsLocalRecipe(block, source))
+        .filter((meal): meal is ExtractedRecipe => meal !== null)
+
+      if (parsedMeals.length >= 2) {
+        return {
+          kind: "list",
+          meals: parsedMeals,
+          source,
+        }
+      }
+    }
+  }
+
+  // (c) >= 2 en-têtes "Ingrédients"
+  const ingredientBlocks = splitLinesByIngredientHeaders(rawLines)
+  if (ingredientBlocks) {
+    const meals = ingredientBlocks
+      .map((block) => parseBlockAsLocalRecipe(block, source))
+      .filter((meal): meal is ExtractedRecipe => meal !== null)
+
+    if (meals.length > 0) {
+      return {
+        kind: meals.length > 1 ? "list" : "single",
+        meals,
+        source,
+      }
+    }
+  }
+
+  // 3. Détection d'une liste simple de noms de plats sans ingrédients (sans découper les plats composés)
+  const nonEmptyLines = rawLines
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !HORIZONTAL_SEPARATOR_REGEX.test(line))
+
+  const hasIngredientHeader = nonEmptyLines.some((line) => isIngredientHeaderLine(line))
+  const hasStopSection = nonEmptyLines.some((line) => isStopSectionLine(line))
+
+  if (!hasIngredientHeader && !hasStopSection && nonEmptyLines.length >= 2) {
+    const candidateLines = nonEmptyLines.filter((line) => {
+      const stripped = stripMarkdownWrapper(line)
+      if (!stripped || HEADER_LINE_REGEX.test(stripped) || PREAMBLE_LINE_REGEX.test(stripped)) {
+        return false
+      }
+      return stripped.length >= 2 && stripped.length <= 80 && !stripped.includes(". ")
+    })
+
+    const hasCommaIngredientsLine = candidateLines.some((line) => {
+      if (!line.includes(",")) return false
+      const parts = line.split(",")
+      return (
+        parts.length >= 3 ||
+        parts.some((part) => extractIngredientQuantity(part.trim()) !== undefined)
+      )
+    })
+
+    const firstHasBullet =
+      candidateLines.length > 0 && /^[-*•+–—\d.)\]]/.test(candidateLines[0])
+    const restAllHaveBullets =
+      candidateLines.length >= 2 &&
+      candidateLines.slice(1).every((line) => /^[-*•+–—\d.)\]]/.test(line))
+    const looksLikeTitlePlusBulletedIngredients = !firstHasBullet && restAllHaveBullets
+
+    let qtyCount = 0
+    for (const line of candidateLines) {
+      if (extractIngredientQuantity(line) !== undefined) {
+        qtyCount++
+      }
+    }
+    const hasFewOrNoQuantities =
+      candidateLines.length > 0 &&
+      (qtyCount === 0 || qtyCount / candidateLines.length < 0.25)
+
+    if (
+      !hasCommaIngredientsLine &&
+      !looksLikeTitlePlusBulletedIngredients &&
+      hasFewOrNoQuantities &&
+      candidateLines.length >= 2
+    ) {
+      const meals: ExtractedRecipe[] = []
+      const seenNorms = new Set<string>()
+      for (const line of candidateLines) {
+        const cleaned = cleanDishName(line)
+        if (!cleaned || cleaned.length < 2) continue
+        const norm = normalizeName(cleaned)
+        if (!norm || seenNorms.has(norm)) continue
+        seenNorms.add(norm)
+        meals.push({
+          title: cleaned,
+          ingredients: [],
+          detailedIngredients: [],
+          source,
+          isDefaultRecipe: false,
+          recipeSource: "none",
+        })
+      }
+
+      if (meals.length > 0) {
+        return {
+          kind: meals.length > 1 ? "list" : "single",
+          meals,
+          source,
+        }
+      }
+    }
+  }
+
+  // 4. Recette unique avec ingrédients extraits
+  const singleNormalized = normalizeBlockForSingleRecipeParser(rawLines)
+  const singleParsed = parseSingleRecipe(singleNormalized, source)
+  if (singleParsed.detailedIngredients.length > 0) {
+    return {
+      kind: "single",
+      meals: [
+        {
+          ...singleParsed,
+          source,
+          isDefaultRecipe: false,
+          recipeSource: "extracted",
+        },
+      ],
+      source,
+    }
+  }
+
+  // 5. Fallback plat(s) simple(s) sans ingrédients
+  const fallbackMeals: ExtractedRecipe[] = []
+  const seenFallbackNorms = new Set<string>()
+  for (const line of nonEmptyLines) {
+    const stripped = stripMarkdownWrapper(line)
+    if (
+      !stripped ||
+      HEADER_LINE_REGEX.test(stripped) ||
+      PREAMBLE_LINE_REGEX.test(stripped) ||
+      RECIPE_SECTION_SUBHEADER_REGEX.test(stripped) ||
+      stripped.length > 80 ||
+      stripped.includes(". ") ||
+      RECIPE_INSTRUCTION_START_REGEX.test(stripped)
+    ) {
+      continue
+    }
+    const cleaned = cleanDishName(line)
+    if (!cleaned || cleaned.length < 2) continue
+    const norm = normalizeName(cleaned)
+    if (!norm || seenFallbackNorms.has(norm)) continue
+    seenFallbackNorms.add(norm)
+    fallbackMeals.push({
+      title: cleaned,
+      ingredients: [],
+      detailedIngredients: [],
+      source,
+      isDefaultRecipe: false,
+      recipeSource: "none",
+    })
+  }
+
+  return {
+    kind: fallbackMeals.length > 1 ? "list" : "single",
+    meals: fallbackMeals,
+    source,
+  }
+}
+
 const DAY_NAME_TO_INDEX: Record<string, number> = {
   lundi: 0,
   mardi: 1,

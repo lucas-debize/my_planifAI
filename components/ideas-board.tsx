@@ -3,7 +3,19 @@
 import { useMemo, useRef, useState, useTransition } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { AlertCircle, Camera, CopyCheck, Download, MoreHorizontal, Plus, Search, Trash2, X } from "lucide-react"
+import {
+  AlertCircle,
+  Camera,
+  CopyCheck,
+  Download,
+  MoreHorizontal,
+  Plus,
+  Search,
+  Sparkles,
+  Trash2,
+  Upload,
+  X,
+} from "lucide-react"
 import { toast } from "sonner"
 import { PageHeader } from "@/components/page-header"
 import { Button } from "@/components/ui/button"
@@ -36,9 +48,24 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { MagicRecipeDialog } from "@/components/magic-recipe-dialog"
 import { CatalogDuplicatesDialog } from "@/components/catalog-duplicates-dialog"
+import { IdeasExportDialog } from "@/components/ideas-export-dialog"
+import { ImportReviewPanel } from "@/components/import-review-panel"
 import { ingredientCountLabel } from "@/components/meal-picker"
-import { importPersonalMealsAction, importFamilyMealsAction, deleteMeal, deleteAllMealsAction } from "@/lib/actions/meals"
+import {
+  importPersonalMealsAction,
+  importFamilyMealsAction,
+  deleteMeal,
+  deleteAllMealsAction,
+} from "@/lib/actions/meals"
+import {
+  createReviewDraftItems,
+  type ReviewDraftItem,
+} from "@/lib/domain/import-review"
 import { findCatalogDuplicatePairs } from "@/lib/domain/meal-similarity"
+import {
+  MAX_IMPORT_FILE_BYTES,
+  parseMealsImportJson,
+} from "@/lib/domain/meals-export"
 import { actionErrorMessage } from "@/lib/errors"
 import { tapFeedback } from "@/hooks/use-press"
 import type { MealWithIngredients } from "@/lib/domain/meals"
@@ -48,6 +75,7 @@ export function IdeasBoard({
   personalMeals = [],
   familyMeals = [],
   isFamilyMode = false,
+  scopeDisplayName,
 }: {
   meals: MealWithIngredients[]
   personalMeals?: MealWithIngredients[]
@@ -60,12 +88,34 @@ export function IdeasBoard({
   const [importOpen, setImportOpen] = useState(false)
   const [magicOpen, setMagicOpen] = useState(false)
   const [duplicatesOpen, setDuplicatesOpen] = useState(false)
+  const [exportOpen, setExportOpen] = useState(false)
+  const [backupReviewItems, setBackupReviewItems] = useState<
+    ReviewDraftItem[] | null
+  >(null)
+  const backupFileInputRef = useRef<HTMLInputElement>(null)
   const [selectedMealIds, setSelectedMealIds] = useState<Set<string>>(new Set())
   const [isImporting, startImportTransition] = useTransition()
-  const [mealToDelete, setMealToDelete] = useState<MealWithIngredients | null>(null)
+  const [mealToDelete, setMealToDelete] = useState<MealWithIngredients | null>(
+    null
+  )
   const [isDeleting, setIsDeleting] = useState(false)
   const [confirmClearAllOpen, setConfirmClearAllOpen] = useState(false)
   const [isClearingAll, setIsClearingAll] = useState(false)
+
+  async function handleBackupFileSelected(file: File | undefined) {
+    if (!file) return
+    if (file.size > MAX_IMPORT_FILE_BYTES) {
+      toast.error("Le fichier est trop volumineux (maximum 2 Mo).")
+      return
+    }
+    try {
+      const text = await file.text()
+      const parsed = parseMealsImportJson(text)
+      setBackupReviewItems(createReviewDraftItems(parsed))
+    } catch (err) {
+      toast.error(actionErrorMessage(err))
+    }
+  }
 
   async function handleConfirmDeleteAll() {
     setIsClearingAll(true)
@@ -162,6 +212,17 @@ export function IdeasBoard({
 
   return (
     <>
+      <input
+        ref={backupFileInputRef}
+        type="file"
+        accept=".json,application/json"
+        className="hidden"
+        onChange={(e) => {
+          handleBackupFileSelected(e.target.files?.[0])
+          e.target.value = ""
+        }}
+      />
+
       <PageHeader
         title="Idées"
         actions={
@@ -187,13 +248,16 @@ export function IdeasBoard({
                 ) : null}
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-64 rounded-xl border border-line bg-surface p-1.5 shadow-lg">
+            <DropdownMenuContent
+              align="end"
+              className="w-72 rounded-xl border border-line bg-surface p-1.5 shadow-lg"
+            >
               <DropdownMenuItem
                 onClick={() => setMagicOpen(true)}
                 className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium"
               >
-                <Camera className="size-4 text-primary" />
-                <span>Scanner un planning (photo, texte)</span>
+                <Sparkles className="size-4 text-primary" />
+                <span>Analyser planning ou recettes (photo, texte)</span>
               </DropdownMenuItem>
               <DropdownMenuItem
                 onClick={() => setDuplicatesOpen(true)}
@@ -209,10 +273,28 @@ export function IdeasBoard({
                   </span>
                 ) : null}
               </DropdownMenuItem>
+              {meals.length > 0 ? (
+                <DropdownMenuItem
+                  onClick={() => setExportOpen(true)}
+                  className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium"
+                >
+                  <Download className="size-4 text-muted-foreground" />
+                  <span>Exporter mes idées (JSON, Texte)</span>
+                </DropdownMenuItem>
+              ) : null}
+              <DropdownMenuItem
+                onClick={() => backupFileInputRef.current?.click()}
+                className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium"
+              >
+                <Upload className="size-4 text-muted-foreground" />
+                <span>Importer une sauvegarde (.json)</span>
+              </DropdownMenuItem>
               {importableMeals.length > 0 ? (
                 <DropdownMenuItem
                   onClick={() => {
-                    setSelectedMealIds(new Set(importableMeals.map((m) => m.id)))
+                    setSelectedMealIds(
+                      new Set(importableMeals.map((m) => m.id))
+                    )
                     setImportOpen(true)
                   }}
                   className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium"
@@ -248,19 +330,19 @@ export function IdeasBoard({
 
         <div className="flex items-center gap-2">
           <div className="relative min-w-0 flex-1">
-            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-muted-foreground pointer-events-none" />
+            <Search className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder="Rechercher un plat ou un ingrédient..."
               aria-label="Rechercher un plat ou un ingrédient"
-              className="pl-10 pr-9 min-h-11 rounded-xl border-line/80 bg-surface shadow-2xs focus-visible:ring-primary/30"
+              className="min-h-11 rounded-xl border-line/80 bg-surface pr-9 pl-10 shadow-2xs focus-visible:ring-primary/30"
             />
             {query ? (
               <button
                 type="button"
                 onClick={() => setQuery("")}
-                className="tap-press absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-ink"
+                className="tap-press absolute top-1/2 right-3 -translate-y-1/2 text-muted-foreground hover:text-ink"
                 aria-label="Effacer la recherche"
               >
                 <X className="size-4" />
@@ -271,7 +353,7 @@ export function IdeasBoard({
           <Button
             asChild
             size="sm"
-            className="tap-press min-h-11 gap-1.5 rounded-xl px-3 sm:px-4 text-xs font-semibold shadow-2xs transition-all shrink-0"
+            className="tap-press min-h-11 shrink-0 gap-1.5 rounded-xl px-3 text-xs font-semibold shadow-2xs transition-all sm:px-4"
           >
             <Link href="/idees/nouvelle">
               <Plus className="size-4" />
@@ -288,14 +370,14 @@ export function IdeasBoard({
             Tes plats restent ici. Tu les reposes sur n&apos;importe quelle
             semaine.
           </p>
-          <div className="flex w-full max-w-sm flex-col gap-2.5 sm:max-w-none sm:flex-row">
+          <div className="flex w-full max-w-sm flex-col gap-2.5 sm:max-w-none sm:flex-row sm:flex-wrap">
             <Button
               type="button"
               onClick={() => setMagicOpen(true)}
               className="tap-press min-h-11 w-full gap-2 rounded-xl sm:w-auto"
             >
               <Camera className="size-4" />
-              <span>Scanner un planning</span>
+              <span>Analyser un planning ou des recettes</span>
             </Button>
             <Button
               asChild
@@ -306,6 +388,15 @@ export function IdeasBoard({
                 <Plus className="size-4" />
                 <span>Nouvelle idée</span>
               </Link>
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => backupFileInputRef.current?.click()}
+              className="tap-press min-h-11 w-full gap-2 rounded-xl border-line bg-surface sm:w-auto"
+            >
+              <Upload className="size-4" />
+              <span>Importer une sauvegarde</span>
             </Button>
           </div>
         </div>
@@ -366,9 +457,10 @@ export function IdeasBoard({
               </DialogDescription>
             </DialogHeader>
 
-            <div className="flex items-center justify-between border-b pb-2 pt-1 text-xs">
+            <div className="flex items-center justify-between border-b pt-1 pb-2 text-xs">
               <span className="text-muted-foreground">
-                {selectedMealIds.size} sélectionnée{selectedMealIds.size > 1 ? "s" : ""} sur{" "}
+                {selectedMealIds.size} sélectionnée
+                {selectedMealIds.size > 1 ? "s" : ""} sur{" "}
                 {importableMeals.length}
               </span>
               <button
@@ -396,7 +488,9 @@ export function IdeasBoard({
                         onCheckedChange={() => toggleMeal(meal.id)}
                       />
                       <div className="flex min-w-0 flex-1 flex-col">
-                        <span className="truncate text-sm font-medium">{meal.name}</span>
+                        <span className="truncate text-sm font-medium">
+                          {meal.name}
+                        </span>
                         <span className="text-xs text-muted-foreground">
                           {ingredientCountLabel(meal.ingredients.length)}
                         </span>
@@ -431,14 +525,18 @@ export function IdeasBoard({
       ) : null}
 
       {/* Dialogue de confirmation de suppression d'un plat */}
-      <AlertDialog open={mealToDelete !== null} onOpenChange={(open) => !open && setMealToDelete(null)}>
+      <AlertDialog
+        open={mealToDelete !== null}
+        onOpenChange={(open) => !open && setMealToDelete(null)}
+      >
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
               Supprimer « {mealToDelete?.name} » ?
             </AlertDialogTitle>
             <AlertDialogDescription>
-              Les créneaux de planning qui utilisent ce plat deviendront vides. Cette action est irréversible.
+              Les créneaux de planning qui utilisent ce plat deviendront vides.
+              Cette action est irréversible.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -461,18 +559,26 @@ export function IdeasBoard({
       </AlertDialog>
 
       {/* Dialogue de confirmation de suppression de toutes les idées */}
-      <AlertDialog open={confirmClearAllOpen} onOpenChange={setConfirmClearAllOpen}>
+      <AlertDialog
+        open={confirmClearAllOpen}
+        onOpenChange={setConfirmClearAllOpen}
+      >
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle className="font-fraunces">
               Supprimer toutes les idées de repas ?
             </AlertDialogTitle>
-            <AlertDialogDescription className="text-xs sm:text-sm text-muted-foreground">
-              Cette action supprimera définitivement l&apos;ensemble des {meals.length} plat{meals.length > 1 ? "s" : ""} de votre carnet {isFamilyMode ? "du groupe" : "personnel"}. Les créneaux du planning qui utilisent ces plats deviendront vides.
+            <AlertDialogDescription className="text-xs text-muted-foreground sm:text-sm">
+              Cette action supprimera définitivement l&apos;ensemble des{" "}
+              {meals.length} plat{meals.length > 1 ? "s" : ""} de votre carnet{" "}
+              {isFamilyMode ? "du groupe" : "personnel"}. Les créneaux du
+              planning qui utilisent ces plats deviendront vides.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={isClearingAll}>Annuler</AlertDialogCancel>
+            <AlertDialogCancel disabled={isClearingAll}>
+              Annuler
+            </AlertDialogCancel>
             <AlertDialogAction
               onClick={handleConfirmDeleteAll}
               disabled={isClearingAll}
@@ -484,7 +590,7 @@ export function IdeasBoard({
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* Dialogue d'import magique */}
+      {/* Dialogue d'import magique (planning ou recettes) */}
       <MagicRecipeDialog
         open={magicOpen}
         onOpenChange={setMagicOpen}
@@ -499,6 +605,56 @@ export function IdeasBoard({
         meals={meals}
         onMerged={() => router.refresh()}
       />
+
+      {/* Dialogue d'export des idées (JSON / Texte) */}
+      <IdeasExportDialog
+        open={exportOpen}
+        onOpenChange={setExportOpen}
+        meals={meals}
+        isFamilyMode={isFamilyMode}
+        scopeDisplayName={scopeDisplayName}
+      />
+
+      {/* Dialogue de revue d'une sauvegarde JSON importée */}
+      <Dialog
+        open={backupReviewItems !== null}
+        onOpenChange={(open) => {
+          if (!open) setBackupReviewItems(null)
+        }}
+      >
+        <DialogContent mobileLayout="fullscreen" className="sm:max-w-2xl">
+          <DialogHeader className="shrink-0 border-b border-line bg-surface px-4 pb-3 pt-[max(0.875rem,env(safe-area-inset-top))] pr-14 sm:px-6 sm:py-4 sm:pr-14">
+            <div className="flex items-center gap-2.5">
+              <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                <Upload className="size-4" />
+              </div>
+              <div className="min-w-0">
+                <DialogTitle className="font-fraunces text-lg text-ink">
+                  Importer une sauvegarde
+                </DialogTitle>
+                <DialogDescription className="text-xs text-muted-foreground">
+                  Vérifiez les recettes de votre fichier et tranchez les
+                  éventuels doublons avant d&apos;enregistrer dans votre carnet.
+                </DialogDescription>
+              </div>
+            </div>
+          </DialogHeader>
+
+          {backupReviewItems !== null ? (
+            <ImportReviewPanel
+              importKind="backup"
+              items={backupReviewItems}
+              existingMeals={meals}
+              onItemsChange={setBackupReviewItems}
+              onBack={() => setBackupReviewItems(null)}
+              onCommitted={() => {
+                setBackupReviewItems(null)
+                router.refresh()
+              }}
+            />
+          ) : null}
+        </DialogContent>
+      </Dialog>
     </>
   )
 }
@@ -565,10 +721,10 @@ function MealCardItem({
   }
 
   return (
-    <div className="relative overflow-hidden rounded-2xl group">
+    <div className="group relative overflow-hidden rounded-2xl">
       {/* Fond rouge de suppression révélé au glissement */}
       <div
-        className="absolute inset-y-0 right-0 flex w-24 items-center justify-center bg-destructive text-white rounded-r-2xl font-semibold text-xs transition-opacity"
+        className="absolute inset-y-0 right-0 flex w-24 items-center justify-center rounded-r-2xl bg-destructive text-xs font-semibold text-white transition-opacity"
         style={{ opacity: offsetX < -15 ? 1 : 0 }}
       >
         <div className="flex flex-col items-center gap-1">
@@ -587,7 +743,7 @@ function MealCardItem({
           transform: `translateX(${offsetX}px)`,
           transition: isSwiping ? "none" : "transform 200ms ease-out",
         }}
-        className="relative z-10 bg-surface rounded-2xl border border-line/70 shadow-2xs hover:shadow-xs hover:border-line hover:bg-surface/90 transition-all select-none"
+        className="relative z-10 select-none rounded-2xl border border-line/70 bg-surface shadow-2xs transition-all hover:border-line hover:bg-surface/90 hover:shadow-xs"
       >
         <Link
           href={`/idees/${meal.id}`}
@@ -596,14 +752,14 @@ function MealCardItem({
               e.preventDefault()
             }
           }}
-          className="tap-press flex flex-col justify-between min-h-24 p-4"
+          className="tap-press flex min-h-24 flex-col justify-between p-4"
         >
           <div>
             <div className="flex items-start justify-between gap-2">
-              <p className="font-fraunces text-lg sm:text-xl font-bold tracking-tight text-ink group-hover:text-primary transition-colors break-words line-clamp-2">
+              <p className="line-clamp-2 break-words font-fraunces text-lg font-bold tracking-tight text-ink transition-colors group-hover:text-primary sm:text-xl">
                 {meal.name}
               </p>
-              <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex shrink-0 items-center gap-1.5">
                 {meal.ingredients.length === 0 ? (
                   <span
                     title="Aucun ingrédient renseigné"
@@ -614,11 +770,11 @@ function MealCardItem({
                 ) : null}
                 {isFamilyMode ? (
                   meal.createdByName ? (
-                    <span className="rounded-full bg-muted/80 px-2 py-0.5 text-[10px] font-bold text-muted-foreground uppercase tracking-wider">
+                    <span className="rounded-full bg-muted/80 px-2 py-0.5 text-[10px] font-bold tracking-wider text-muted-foreground uppercase">
                       {meal.createdByName}
                     </span>
                   ) : meal.origin === "ai" ? (
-                    <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-bold text-primary uppercase tracking-wider">
+                    <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-bold tracking-wider text-primary uppercase">
                       IA
                     </span>
                   ) : null
@@ -626,19 +782,21 @@ function MealCardItem({
               </div>
             </div>
             {meal.ingredients.length === 0 ? (
-              <div className="mt-1 flex items-center gap-1.5 text-xs text-amber-600 dark:text-amber-400 font-medium">
+              <div className="mt-1 flex items-center gap-1.5 text-xs font-medium text-amber-600 dark:text-amber-400">
                 <AlertCircle className="size-3.5 shrink-0" />
                 <span>Sans ingrédients</span>
               </div>
             ) : (
-              <p className="mt-1 text-xs sm:text-sm text-muted-foreground font-medium">
+              <p className="mt-1 text-xs font-medium text-muted-foreground sm:text-sm">
                 {ingredientCountLabel(meal.ingredients.length)}
               </p>
             )}
           </div>
-          <div className="mt-3 flex items-center justify-between text-[11px] text-muted-foreground/70 group-hover:text-primary font-semibold transition-colors">
+          <div className="mt-3 flex items-center justify-between text-[11px] font-semibold text-muted-foreground/70 transition-colors group-hover:text-primary">
             <span>Modifier le plat</span>
-            <span className="transform group-hover:translate-x-1 transition-transform">→</span>
+            <span className="transform transition-transform group-hover:translate-x-1">
+              →
+            </span>
           </div>
         </Link>
       </div>

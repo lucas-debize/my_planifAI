@@ -1,9 +1,12 @@
 import { describe, expect, it } from "bun:test"
 import {
   buildImportCommitPlan,
+  clearDecisionsForItemIds,
   countUnresolvedConflicts,
   createReviewDraftItems,
   detectImportConflicts,
+  getEffectiveReviewStep,
+  pruneDecisionsForItems,
   reuniteReviewItems,
   splitReunitedItem,
   type ImportDecisions,
@@ -246,5 +249,131 @@ describe("Import Review State Machine", () => {
 
     const { items: custom } = reuniteReviewItems(items, ["draft-0", "draft-1"], "  Mon plat  ")
     expect(custom[0].title).toBe("Mon plat")
+  })
+
+  it("calcule l'étape effective selon le nombre de conflits", () => {
+    expect(getEffectiveReviewStep("reunite_and_edit", 0)).toBe("reunite_and_edit")
+    expect(getEffectiveReviewStep("resolve_conflicts", 0)).toBe("reunite_and_edit")
+    expect(getEffectiveReviewStep("resolve_conflicts", -1)).toBe("reunite_and_edit")
+    expect(getEffectiveReviewStep("reunite_and_edit", 2)).toBe("reunite_and_edit")
+    expect(getEffectiveReviewStep("resolve_conflicts", 2)).toBe("resolve_conflicts")
+  })
+
+  it("élague les décisions obsolètes avec pruneDecisionsForItems et supprime celles ciblées avec clearDecisionsForItemIds", () => {
+    const items = createReviewDraftItems([
+      { title: "Plat A", detailedIngredients: [] },
+      { title: "Plat B", detailedIngredients: [] },
+      { title: "Plat C", detailedIngredients: [] },
+    ])
+
+    const decisions: ImportDecisions = {
+      "intra:draft-0:draft-1": "keep_first",
+      "intra:draft-0:draft-missing": "keep_both",
+      "catalog:draft-1:cat-1": "replace_existing",
+      "catalog:draft-2:cat-2": "keep_existing",
+      "catalog:draft-gone:cat-1": "keep_both",
+    }
+
+    expect(pruneDecisionsForItems(items, decisions)).toEqual({
+      "intra:draft-0:draft-1": "keep_first",
+      "catalog:draft-1:cat-1": "replace_existing",
+      "catalog:draft-2:cat-2": "keep_existing",
+    })
+
+    expect(clearDecisionsForItemIds(["draft-1"], decisions)).toEqual({
+      "intra:draft-0:draft-missing": "keep_both",
+      "catalog:draft-2:cat-2": "keep_existing",
+      "catalog:draft-gone:cat-1": "keep_both",
+    })
+
+    expect(clearDecisionsForItemIds(["draft-0", "draft-2"], decisions)).toEqual({
+      "catalog:draft-1:cat-1": "replace_existing",
+      "catalog:draft-gone:cat-1": "keep_both",
+    })
+  })
+
+  it("propage origin dans createReviewDraftItems, reuniteReviewItems et buildImportCommitPlan", () => {
+    const items = createReviewDraftItems([
+      {
+        title: "Pâtes bolognaise",
+        detailedIngredients: [{ name: "Pâtes" }],
+        origin: "user",
+      },
+      {
+        title: "Soupe",
+        detailedIngredients: [{ name: "Carottes" }],
+        origin: "ai",
+      },
+      {
+        title: "Croûtons",
+        detailedIngredients: [{ name: "Pain" }],
+        origin: "ai",
+      },
+      {
+        title: "Salade",
+        detailedIngredients: [{ name: "Laitue" }],
+        origin: "user",
+      },
+      {
+        title: "Tarte sans origin",
+        detailedIngredients: [{ name: "Pommes" }],
+      },
+    ])
+
+    expect(items[0].origin).toBe("user")
+    expect(items[1].origin).toBe("ai")
+    expect("origin" in items[4]).toBe(false)
+
+    // Fusionner deux items "ai" conserve origin: "ai"
+    const { items: afterAiMerge } = reuniteReviewItems(items, ["draft-1", "draft-2"])
+    const aiMerged = afterAiMerge.find((i) => i.title === "Soupe / Croûtons")
+    expect(aiMerged?.origin).toBe("ai")
+
+    // Fusionner un item "ai" avec un item "user" privilégie "user"
+    const { items: afterMixedMerge } = reuniteReviewItems(afterAiMerge, [
+      aiMerged!.id,
+      "draft-3",
+    ])
+    const mixedMerged = afterMixedMerge.find((i) => i.title.includes("Salade"))
+    expect(mixedMerged?.origin).toBe("user")
+
+    // Fusionner deux items sans origin omet la propriété origin
+    const noOriginItems = createReviewDraftItems([
+      { title: "A", detailedIngredients: [] },
+      { title: "B", detailedIngredients: [] },
+    ])
+    const { items: noOriginMerged } = reuniteReviewItems(noOriginItems, [
+      "draft-0",
+      "draft-1",
+    ])
+    expect("origin" in noOriginMerged[0]).toBe(false)
+
+    // buildImportCommitPlan propage origin uniquement lorsqu'il est défini (y compris sur keep_both)
+    const decisions: ImportDecisions = {
+      "catalog:draft-0:cat-1": "keep_both",
+    }
+    const conflicts = detectImportConflicts(afterMixedMerge, existingCatalog, decisions)
+    const plan = buildImportCommitPlan(afterMixedMerge, conflicts, decisions)
+    expect(plan.toCreate).toEqual([
+      {
+        name: "Pâtes bolognaise",
+        ingredientNames: [{ name: "Pâtes", quantity: null }],
+        origin: "user",
+      },
+      {
+        name: "Soupe / Croûtons / Salade",
+        ingredientNames: [
+          { name: "Carottes", quantity: null },
+          { name: "Pain", quantity: null },
+          { name: "Laitue", quantity: null },
+        ],
+        origin: "user",
+      },
+      {
+        name: "Tarte sans origin",
+        ingredientNames: [{ name: "Pommes", quantity: null }],
+      },
+    ])
+    expect("origin" in plan.toCreate[2]).toBe(false)
   })
 })

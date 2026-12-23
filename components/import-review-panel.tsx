@@ -3,6 +3,8 @@
 import { useMemo, useRef, useState } from "react"
 import {
   AlertCircle,
+  ArrowLeft,
+  ArrowRight,
   Check,
   ChevronDown,
   ChevronUp,
@@ -34,8 +36,11 @@ import { commitReviewedIdeasAction } from "@/lib/actions/meals"
 import type { GeneratedDishRecipe } from "@/lib/ai/recipe-generator"
 import {
   buildImportCommitPlan,
+  clearDecisionsForItemIds,
   countUnresolvedConflicts,
   detectImportConflicts,
+  getEffectiveReviewStep,
+  pruneDecisionsForItems,
   reuniteReviewItems,
   splitReunitedItem,
   type CatalogDecision,
@@ -44,6 +49,7 @@ import {
   type IntraScanDecision,
   type ReviewDraftItem,
   type ReviewIngredient,
+  type ReviewStep,
 } from "@/lib/domain/import-review"
 import type { MealWithIngredients } from "@/lib/domain/meals"
 import { actionErrorMessage } from "@/lib/errors"
@@ -105,7 +111,16 @@ type RenderBlock =
       item: ReviewDraftItem
     }
 
+function isCompoundBlock(block: RenderBlock): boolean {
+  if (block.kind === "group") return true
+  return (
+    Boolean(block.item.sourceGroupId) &&
+    Boolean(block.item.mergedFrom && block.item.mergedFrom.length > 0)
+  )
+}
+
 export type ImportReviewPanelProps = {
+  importKind?: "planning" | "recipe" | "backup"
   items: ReviewDraftItem[]
   existingMeals: MealWithIngredients[]
   fallbackNotice?: string | null
@@ -118,6 +133,7 @@ export type ImportReviewPanelProps = {
 }
 
 export function ImportReviewPanel({
+  importKind = "planning",
   items,
   existingMeals,
   fallbackNotice,
@@ -128,6 +144,7 @@ export function ImportReviewPanel({
   onCommitted,
   isReExtracting = false,
 }: ImportReviewPanelProps) {
+  const [step, setStep] = useState<ReviewStep>("reunite_and_edit")
   const [decisions, setDecisions] = useState<ImportDecisions>({})
   const [regeneratingIds, setRegeneratingIds] = useState<Set<string>>(
     () => new Set()
@@ -144,6 +161,7 @@ export function ImportReviewPanel({
 
   const editableTranscribedText = draftTranscribedText ?? transcribedText ?? ""
 
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null)
   const conflictSectionRef = useRef<HTMLDivElement | null>(null)
   const conflictCardRefs = useRef<Record<string, HTMLDivElement | null>>({})
 
@@ -159,6 +177,8 @@ export function ImportReviewPanel({
     () => detectImportConflicts(items, existingMeals, decisions),
     [items, existingMeals, decisions]
   )
+
+  const effectiveStep = getEffectiveReviewStep(step, conflicts.length)
 
   const unresolvedCount = useMemo(
     () => countUnresolvedConflicts(conflicts, decisions),
@@ -180,7 +200,7 @@ export function ImportReviewPanel({
     [items]
   )
 
-  const renderBlocks = useMemo<RenderBlock[]>(() => {
+  const { compoundBlocks, otherBlocks } = useMemo(() => {
     const groupCounts = new Map<string, number>()
     for (const item of items) {
       if (item.sourceGroupId) {
@@ -199,7 +219,9 @@ export function ImportReviewPanel({
       if (groupId && (groupCounts.get(groupId) ?? 0) >= 2) {
         if (seenGroups.has(groupId)) continue
         seenGroups.add(groupId)
-        const groupItems = items.filter((candidate) => candidate.sourceGroupId === groupId)
+        const groupItems = items.filter(
+          (candidate) => candidate.sourceGroupId === groupId
+        )
         const groupLabel =
           groupItems.find((candidate) => candidate.sourceGroupLabel?.trim())
             ?.sourceGroupLabel ??
@@ -215,8 +237,23 @@ export function ImportReviewPanel({
       }
     }
 
-    return blocks
+    const compound: RenderBlock[] = []
+    const other: RenderBlock[] = []
+    for (const block of blocks) {
+      if (isCompoundBlock(block)) {
+        compound.push(block)
+      } else {
+        other.push(block)
+      }
+    }
+
+    return { compoundBlocks: compound, otherBlocks: other }
   }, [items])
+
+  function goToStep(nextStep: ReviewStep) {
+    setStep(nextStep)
+    scrollContainerRef.current?.scrollTo({ top: 0, behavior: "smooth" })
+  }
 
   function scrollToFirstUnresolved() {
     const firstUnresolved = conflicts.find(
@@ -261,6 +298,7 @@ export function ImportReviewPanel({
   }
 
   function updateItemTitle(itemId: string, title: string) {
+    setDecisions((prev) => clearDecisionsForItemIds([itemId], prev))
     onItemsChange(
       items.map((item) => (item.id === itemId ? { ...item, title } : item))
     )
@@ -330,6 +368,7 @@ export function ImportReviewPanel({
     if (itemIds.length < 2) return
     try {
       const result = reuniteReviewItems(items, itemIds)
+      setDecisions((prev) => pruneDecisionsForItems(result.items, prev))
       onItemsChange(result.items)
       toast.success("Plats réunis en une seule idée")
     } catch (err) {
@@ -339,6 +378,7 @@ export function ImportReviewPanel({
 
   function handleSplit(mergedItemId: string) {
     const next = splitReunitedItem(items, mergedItemId)
+    setDecisions((prev) => pruneDecisionsForItems(next, prev))
     onItemsChange(next)
     toast.success("Plats séparés à nouveau")
   }
@@ -719,6 +759,43 @@ export function ImportReviewPanel({
     )
   }
 
+  function renderBlock(block: RenderBlock) {
+    if (block.kind === "single") {
+      return renderItemRow(block.item)
+    }
+
+    const groupIds = block.items.map((entry) => entry.id)
+    return (
+      <div
+        key={`group-${block.groupId}`}
+        className="flex flex-col gap-2 rounded-2xl border border-primary/25 bg-surface/90 p-2.5 shadow-2xs sm:p-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+          <span className="min-w-0 break-words text-xs font-medium text-muted-foreground">
+            Ligne papier :{" "}
+            <strong className="font-semibold text-ink">
+              « {block.groupLabel} »
+            </strong>
+          </span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="tap-press min-h-9 shrink-0 gap-1.5 rounded-lg border-primary/30 bg-primary/10 px-2.5 text-xs font-semibold text-primary hover:bg-primary/15"
+            onClick={() => handleReunite(groupIds)}
+          >
+            <Link2 className="size-3.5" />
+            <span>Réunir en 1 plat</span>
+          </Button>
+        </div>
+
+        <div className="flex flex-col gap-2">
+          {block.items.map((groupItem) => renderItemRow(groupItem))}
+        </div>
+      </div>
+    )
+  }
+
   const totalToPersist = commitPlan
     ? commitPlan.toCreate.length + commitPlan.toUpdate.length
     : 0
@@ -737,103 +814,347 @@ export function ImportReviewPanel({
     }
   }
 
+  const otherSectionHeading =
+    importKind === "recipe"
+      ? "Recettes extraites"
+      : importKind === "backup"
+        ? "Recettes de la sauvegarde"
+        : "Idées & recettes basiques"
+
+  const incomingSourceLabel =
+    importKind === "backup"
+      ? "Dans la sauvegarde"
+      : importKind === "recipe"
+        ? "Dans cet import"
+        : "Dans ce scan"
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3.5 sm:px-6 flex flex-col gap-3.5">
-        {/* Barre de résumé supérieure */}
-        <div className="flex flex-col gap-1.5 rounded-xl border border-line bg-bg/80 px-3 py-2">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex shrink-0 items-center gap-1.5">
-              <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
-                <Check className="size-3" />
-              </span>
-              <span className="whitespace-nowrap text-xs font-semibold text-ink">
-                {includedCount}/{items.length} incluse
-                {includedCount > 1 ? "s" : ""}
-              </span>
-            </div>
-
-            <div className="flex items-center gap-1 rounded-lg border border-line/60 bg-surface/80 p-0.5">
-              {includedCount === items.length ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="h-8 whitespace-nowrap px-2 text-xs text-muted-foreground hover:text-ink"
-                  onClick={deselectAll}
-                >
-                  Tout décocher
-                </Button>
-              ) : (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="h-8 whitespace-nowrap px-2 text-xs text-muted-foreground hover:text-ink"
-                  onClick={selectAll}
-                >
-                  Tout cocher
-                </Button>
+      {/* Indicateur 2 étapes (uniquement quand des doublons existent) */}
+      {conflicts.length > 0 ? (
+        <nav
+          aria-label="Étapes de vérification"
+          className="shrink-0 border-b border-line/70 bg-bg/70 px-4 py-2 sm:px-6"
+        >
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => goToStep("reunite_and_edit")}
+              aria-current={
+                effectiveStep === "reunite_and_edit" ? "step" : undefined
+              }
+              className={cn(
+                "tap-press flex min-h-10 items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs transition-colors",
+                effectiveStep === "reunite_and_edit"
+                  ? "border-primary/40 bg-primary/10 font-semibold text-primary shadow-2xs"
+                  : "border-line bg-surface font-medium text-ink hover:bg-muted/60"
               )}
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="h-8 gap-1 whitespace-nowrap px-2 text-xs text-muted-foreground hover:text-ink"
-                onClick={onBack}
-              >
-                <RotateCcw className="size-3 shrink-0" />
-                <span>Refaire</span>
-              </Button>
-            </div>
+            >
+              {effectiveStep === "resolve_conflicts" ? (
+                <span className="inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground">
+                  <Check className="size-2.5 stroke-[3]" />
+                </span>
+              ) : null}
+              <span className="truncate">1. Réunir &amp; ajuster</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => goToStep("resolve_conflicts")}
+              aria-current={
+                effectiveStep === "resolve_conflicts" ? "step" : undefined
+              }
+              className={cn(
+                "tap-press flex min-h-10 items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs transition-colors",
+                effectiveStep === "resolve_conflicts"
+                  ? "border-primary/40 bg-primary/10 font-semibold text-primary shadow-2xs"
+                  : "border-line bg-surface font-medium text-muted-foreground hover:bg-muted/60 hover:text-ink"
+              )}
+            >
+              <span className="truncate">2. Doublons ({conflicts.length})</span>
+            </button>
           </div>
-
-          {hasAutoMergedExactDuplicates ? (
-            <p className="text-[11px] leading-snug text-muted-foreground">
-              Doublons exacts regroupés automatiquement (badge ×N).
-            </p>
-          ) : null}
-        </div>
-
-      {/* Bannière fallback IA éventuelle */}
-      {fallbackNotice ? (
-        <div className="flex items-start gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-900 dark:text-amber-200">
-          <AlertCircle className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
-          <span>{fallbackNotice}</span>
-        </div>
+        </nav>
       ) : null}
 
-      {/* Section 1 : Doublons à trancher */}
-      {conflicts.length > 0 ? (
-        <section
-          ref={conflictSectionRef}
-          aria-label="Doublons à trancher"
-          className="flex flex-col gap-3"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="font-fraunces text-base font-bold text-ink">
-              Doublons à trancher ({conflicts.length - unresolvedCount}/
-              {conflicts.length})
-            </h3>
-            {unresolvedCount > 0 ? (
-              <span className="rounded-full border border-amber-500/35 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
-                {unresolvedCount} restant{unresolvedCount > 1 ? "s" : ""}
-              </span>
-            ) : (
-              <span className="inline-flex items-center gap-1 rounded-full border border-primary/25 bg-primary/10 px-2.5 py-0.5 text-[11px] font-semibold text-primary">
-                <Check className="size-3" />
-                <span>Tous tranchés</span>
-              </span>
-            )}
-          </div>
+      <div
+        ref={scrollContainerRef}
+        className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto overscroll-contain px-4 py-3.5 sm:px-6"
+      >
+        {effectiveStep === "reunite_and_edit" ? (
+          <>
+            {/* Barre de résumé supérieure */}
+            <div className="flex flex-col gap-1.5 rounded-xl border border-line bg-bg/80 px-3 py-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+                    <Check className="size-3" />
+                  </span>
+                  <span className="whitespace-nowrap text-xs font-semibold text-ink">
+                    {includedCount}/{items.length} incluse
+                    {includedCount > 1 ? "s" : ""}
+                  </span>
+                </div>
 
-          <div className="flex flex-col gap-3">
-            {conflicts.map((conflict) => {
-              if (conflict.kind === "catalog") {
-                const incoming = itemsById.get(conflict.itemId)
-                if (!incoming) return null
+                <div className="flex items-center gap-1 rounded-lg border border-line/60 bg-surface/80 p-0.5">
+                  {includedCount === items.length ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-8 whitespace-nowrap px-2 text-xs text-muted-foreground hover:text-ink"
+                      onClick={deselectAll}
+                    >
+                      Tout décocher
+                    </Button>
+                  ) : (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-8 whitespace-nowrap px-2 text-xs text-muted-foreground hover:text-ink"
+                      onClick={selectAll}
+                    >
+                      Tout cocher
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-8 gap-1 whitespace-nowrap px-2 text-xs text-muted-foreground hover:text-ink"
+                    onClick={onBack}
+                  >
+                    <RotateCcw className="size-3 shrink-0" />
+                    <span>Refaire</span>
+                  </Button>
+                </div>
+              </div>
+
+              {hasAutoMergedExactDuplicates ? (
+                <p className="text-[11px] leading-snug text-muted-foreground">
+                  Doublons exacts regroupés automatiquement (badge ×N).
+                </p>
+              ) : null}
+            </div>
+
+            {/* Conseil étape 1 quand il y a au moins 2 plats et des doublons */}
+            {items.length >= 2 && conflicts.length > 0 ? (
+              <div className="flex items-start gap-2 rounded-xl border border-primary/25 bg-primary/8 px-3 py-2.5 text-xs text-ink">
+                <Link2 className="mt-0.5 size-4 shrink-0 text-primary" />
+                <span>
+                  Étape 1 : réunissez d&apos;abord les plats qui forment un seul
+                  repas avant de trancher les doublons.
+                </span>
+              </div>
+            ) : null}
+
+            {/* Bannière fallback IA éventuelle */}
+            {fallbackNotice ? (
+              <div className="flex items-start gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-900 dark:text-amber-200">
+                <AlertCircle className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                <span>{fallbackNotice}</span>
+              </div>
+            ) : null}
+
+            {/* Sous-section prioritaire : plats composés à réunir */}
+            {compoundBlocks.length > 0 ? (
+              <section
+                aria-label="Plats composés à réunir"
+                className="flex flex-col gap-2.5 rounded-2xl border border-primary/25 bg-primary/5 p-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="flex items-center gap-1.5 font-fraunces text-base font-bold text-ink">
+                    <Link2 className="size-4 text-primary" />
+                    <span>Plats composés à réunir ?</span>
+                  </h3>
+                  <span className="text-[11px] text-muted-foreground">
+                    Regroupez en 1 clic les accompagnements d&apos;un même repas
+                  </span>
+                </div>
+
+                <div className="flex flex-col gap-2.5">
+                  {compoundBlocks.map((block) => renderBlock(block))}
+                </div>
+              </section>
+            ) : null}
+
+            {/* Sous-section des autres plats */}
+            {otherBlocks.length > 0 ? (
+              <section
+                aria-label={otherSectionHeading}
+                className="flex flex-col gap-2.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-fraunces text-base font-bold text-ink">
+                    {otherSectionHeading}
+                  </h3>
+                  <span className="text-[11px] text-muted-foreground">
+                    Titres et ingrédients modifiables avant enregistrement
+                  </span>
+                </div>
+
+                <div className="flex flex-col gap-2.5">
+                  {otherBlocks.map((block) => renderBlock(block))}
+                </div>
+              </section>
+            ) : null}
+
+            {/* Éditeur pliable du texte OCR brut */}
+            {transcribedText && onReExtractText ? (
+              <div className="rounded-xl border border-line bg-bg/60 p-3 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setShowTranscribedText((prev) => !prev)}
+                  className="flex min-h-9 w-full items-center justify-between gap-2 text-left text-xs font-medium text-ink hover:underline"
+                >
+                  <span className="flex items-center gap-1.5">
+                    <Pencil className="size-3.5 text-muted-foreground" />
+                    <span>
+                      {showTranscribedText
+                        ? "Masquer le texte retranscrit"
+                        : "Corriger le texte brut reconnu (OCR)"}
+                    </span>
+                  </span>
+                  {showTranscribedText ? (
+                    <ChevronUp className="size-4 text-muted-foreground" />
+                  ) : (
+                    <ChevronDown className="size-4 text-muted-foreground" />
+                  )}
+                </button>
+
+                {showTranscribedText ? (
+                  <div className="mt-2.5 flex flex-col gap-2">
+                    <Textarea
+                      value={editableTranscribedText}
+                      onChange={(e) => setDraftTranscribedText(e.target.value)}
+                      rows={4}
+                      className="bg-surface font-mono text-xs"
+                      disabled={isReExtracting}
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="min-h-10 w-fit gap-1.5 rounded-lg bg-surface text-xs"
+                      disabled={isReExtracting || !editableTranscribedText.trim()}
+                      onClick={async () => {
+                        await onReExtractText(editableTranscribedText)
+                        setDecisions((prev) =>
+                          pruneDecisionsForItems([], prev)
+                        )
+                        setDraftTranscribedText(null)
+                      }}
+                    >
+                      {isReExtracting ? (
+                        <Loader2 className="size-3.5 animate-spin" />
+                      ) : (
+                        <RotateCcw className="size-3.5" />
+                      )}
+                      <span>Ré-extraire depuis le texte corrigé</span>
+                    </Button>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+          </>
+        ) : (
+          /* Étape 2 : Résolution des doublons */
+          <section
+            ref={conflictSectionRef}
+            aria-label="Doublons à trancher"
+            className="flex flex-col gap-3"
+          >
+            <div className="flex flex-col gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="font-fraunces text-base font-bold text-ink">
+                  Doublons à trancher ({conflicts.length - unresolvedCount}/
+                  {conflicts.length})
+                </h3>
+                {unresolvedCount > 0 ? (
+                  <span className="rounded-full border border-amber-500/35 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+                    {unresolvedCount} restant{unresolvedCount > 1 ? "s" : ""}
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-primary/25 bg-primary/10 px-2.5 py-0.5 text-[11px] font-semibold text-primary">
+                    <Check className="size-3" />
+                    <span>Tous tranchés</span>
+                  </span>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => goToStep("reunite_and_edit")}
+                className="w-fit text-left text-xs font-medium text-muted-foreground underline-offset-4 hover:text-ink hover:underline"
+              >
+                ← Modifier ou réunir les plats
+              </button>
+            </div>
+
+            <div className="flex flex-col gap-3">
+              {conflicts.map((conflict) => {
+                if (conflict.kind === "catalog") {
+                  const incoming = itemsById.get(conflict.itemId)
+                  if (!incoming) return null
+                  const rawDecision = decisions[conflict.key]
+                  const selected = isCatalogDecision(rawDecision)
+                    ? rawDecision
+                    : undefined
+
+                  return (
+                    <div
+                      key={conflict.key}
+                      ref={(node) => {
+                        conflictCardRefs.current[conflict.key] = node
+                      }}
+                    >
+                      <DuplicateConflictCard<CatalogDecision>
+                        contextLabel="Doublon avec votre carnet"
+                        leftLabel="Dans votre carnet"
+                        leftTitle={conflict.existingMeal.name}
+                        leftIngredients={conflict.existingMeal.ingredients}
+                        rightLabel={incomingSourceLabel}
+                        rightTitle={incoming.title}
+                        rightIngredients={incoming.ingredients}
+                        selected={selected}
+                        onSelect={(value) =>
+                          setDecisions((prev) => ({
+                            ...prev,
+                            [conflict.key]: value,
+                          }))
+                        }
+                        options={[
+                          {
+                            value: "keep_existing",
+                            label: "Même plat, garder l'existant",
+                            icon: (
+                              <ShieldCheck className="size-4 text-primary" />
+                            ),
+                          },
+                          {
+                            value: "replace_existing",
+                            label: "Même plat, remplacer la recette",
+                            icon: <RefreshCw className="size-4 text-primary" />,
+                          },
+                          {
+                            value: "keep_both",
+                            label: "Plats différents, garder les deux",
+                            icon: (
+                              <Copy className="size-4 text-muted-foreground" />
+                            ),
+                          },
+                        ]}
+                      />
+                    </div>
+                  )
+                }
+
+                const first = itemsById.get(conflict.firstItemId)
+                const second = itemsById.get(conflict.secondItemId)
+                if (!first || !second) return null
                 const rawDecision = decisions[conflict.key]
-                const selected = isCatalogDecision(rawDecision)
+                const selected = isIntraScanDecision(rawDecision)
                   ? rawDecision
                   : undefined
 
@@ -844,14 +1165,14 @@ export function ImportReviewPanel({
                       conflictCardRefs.current[conflict.key] = node
                     }}
                   >
-                    <DuplicateConflictCard<CatalogDecision>
-                      contextLabel="Doublon avec votre carnet"
-                      leftLabel="Dans votre carnet"
-                      leftTitle={conflict.existingMeal.name}
-                      leftIngredients={conflict.existingMeal.ingredients}
-                      rightLabel="Dans ce scan"
-                      rightTitle={incoming.title}
-                      rightIngredients={incoming.ingredients}
+                    <DuplicateConflictCard<IntraScanDecision>
+                      contextLabel="Doublon dans cet import"
+                      leftLabel="1er plat détecté"
+                      leftTitle={first.title}
+                      leftIngredients={first.ingredients}
+                      rightLabel="2e plat détecté"
+                      rightTitle={second.title}
+                      rightIngredients={second.ingredients}
                       selected={selected}
                       onSelect={(value) =>
                         setDecisions((prev) => ({
@@ -861,15 +1182,13 @@ export function ImportReviewPanel({
                       }
                       options={[
                         {
-                          value: "keep_existing",
-                          label: "Même plat, garder l'existant",
-                          icon: (
-                            <ShieldCheck className="size-4 text-primary" />
-                          ),
+                          value: "keep_first",
+                          label: `Même plat, garder « ${first.title} »`,
+                          icon: <ShieldCheck className="size-4 text-primary" />,
                         },
                         {
-                          value: "replace_existing",
-                          label: "Même plat, remplacer la recette",
+                          value: "replace_with_second",
+                          label: `Même plat, remplacer par « ${second.title} »`,
                           icon: <RefreshCw className="size-4 text-primary" />,
                         },
                         {
@@ -883,228 +1202,143 @@ export function ImportReviewPanel({
                     />
                   </div>
                 )
-              }
-
-              const first = itemsById.get(conflict.firstItemId)
-              const second = itemsById.get(conflict.secondItemId)
-              if (!first || !second) return null
-              const rawDecision = decisions[conflict.key]
-              const selected = isIntraScanDecision(rawDecision)
-                ? rawDecision
-                : undefined
-
-              return (
-                <div
-                  key={conflict.key}
-                  ref={(node) => {
-                    conflictCardRefs.current[conflict.key] = node
-                  }}
-                >
-                  <DuplicateConflictCard<IntraScanDecision>
-                    contextLabel="Doublon dans ce scan"
-                    leftLabel="1er plat détecté"
-                    leftTitle={first.title}
-                    leftIngredients={first.ingredients}
-                    rightLabel="2e plat détecté"
-                    rightTitle={second.title}
-                    rightIngredients={second.ingredients}
-                    selected={selected}
-                    onSelect={(value) =>
-                      setDecisions((prev) => ({
-                        ...prev,
-                        [conflict.key]: value,
-                      }))
-                    }
-                    options={[
-                      {
-                        value: "keep_first",
-                        label: `Même plat, garder « ${first.title} »`,
-                        icon: <ShieldCheck className="size-4 text-primary" />,
-                      },
-                      {
-                        value: "replace_with_second",
-                        label: `Même plat, remplacer par « ${second.title} »`,
-                        icon: <RefreshCw className="size-4 text-primary" />,
-                      },
-                      {
-                        value: "keep_both",
-                        label: "Plats différents, garder les deux",
-                        icon: (
-                          <Copy className="size-4 text-muted-foreground" />
-                        ),
-                      },
-                    ]}
-                  />
-                </div>
-              )
-            })}
-          </div>
-        </section>
-      ) : null}
-
-      {/* Section 2 : Idées & recettes basiques */}
-      <section aria-label="Idées et recettes basiques" className="flex flex-col gap-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="font-fraunces text-base font-bold text-ink">
-            Idées &amp; recettes basiques
-          </h3>
-          <span className="text-[11px] text-muted-foreground">
-            Titres et ingrédients modifiables avant enregistrement
-          </span>
-        </div>
-
-        <div className="flex flex-col gap-2.5">
-          {renderBlocks.map((block) => {
-            if (block.kind === "single") {
-              return renderItemRow(block.item)
-            }
-
-            const groupIds = block.items.map((entry) => entry.id)
-            return (
-              <div
-                key={`group-${block.groupId}`}
-                className="flex flex-col gap-2 rounded-2xl border border-line/80 bg-bg/80 p-2.5 sm:p-3"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-                  <span className="min-w-0 break-words text-xs font-medium text-muted-foreground">
-                    Ligne papier :{" "}
-                    <strong className="font-semibold text-ink">
-                      « {block.groupLabel} »
-                    </strong>
-                  </span>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="tap-press min-h-9 shrink-0 gap-1.5 rounded-lg border-primary/30 bg-primary/10 px-2.5 text-xs font-semibold text-primary hover:bg-primary/15"
-                    onClick={() => handleReunite(groupIds)}
-                  >
-                    <Link2 className="size-3.5" />
-                    <span>Réunir en 1 plat</span>
-                  </Button>
-                </div>
-
-                <div className="flex flex-col gap-2">
-                  {block.items.map((groupItem) => renderItemRow(groupItem))}
-                </div>
-              </div>
-            )
-          })}
-        </div>
-      </section>
-
-      {/* Éditeur pliable du texte OCR brut */}
-      {transcribedText && onReExtractText ? (
-        <div className="rounded-xl border border-line bg-bg/60 p-3 text-xs">
-          <button
-            type="button"
-            onClick={() => setShowTranscribedText((prev) => !prev)}
-            className="flex min-h-9 w-full items-center justify-between gap-2 text-left text-xs font-medium text-ink hover:underline"
-          >
-            <span className="flex items-center gap-1.5">
-              <Pencil className="size-3.5 text-muted-foreground" />
-              <span>
-                {showTranscribedText
-                  ? "Masquer le texte retranscrit"
-                  : "Corriger le texte brut reconnu (OCR)"}
-              </span>
-            </span>
-            {showTranscribedText ? (
-              <ChevronUp className="size-4 text-muted-foreground" />
-            ) : (
-              <ChevronDown className="size-4 text-muted-foreground" />
-            )}
-          </button>
-
-          {showTranscribedText ? (
-            <div className="mt-2.5 flex flex-col gap-2">
-              <Textarea
-                value={editableTranscribedText}
-                onChange={(e) => setDraftTranscribedText(e.target.value)}
-                rows={4}
-                className="bg-surface font-mono text-xs"
-                disabled={isReExtracting}
-              />
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="min-h-10 w-fit gap-1.5 rounded-lg bg-surface text-xs"
-                disabled={isReExtracting || !editableTranscribedText.trim()}
-                onClick={async () => {
-                  await onReExtractText(editableTranscribedText)
-                  setDraftTranscribedText(null)
-                }}
-              >
-                {isReExtracting ? (
-                  <Loader2 className="size-3.5 animate-spin" />
-                ) : (
-                  <RotateCcw className="size-3.5" />
-                )}
-                <span>Ré-extraire depuis le texte corrigé</span>
-              </Button>
+              })}
             </div>
-          ) : null}
-        </div>
-      ) : null}
-
+          </section>
+        )}
       </div>
 
       {/* Pied de page fixe */}
       <div className="shrink-0 flex flex-col gap-2 border-t border-line bg-surface px-4 py-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 sm:py-3">
-        {unresolvedCount > 0 ? (
-          <button
-            type="button"
-            onClick={scrollToFirstUnresolved}
-            className="tap-press flex min-h-8 w-full items-center justify-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-amber-900 transition-colors hover:bg-amber-500/20 dark:text-amber-200"
-          >
-            <AlertCircle className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
-            <span>
-              {unresolvedCount === 1
-                ? "1 doublon à trancher · Voir ↑"
-                : `${unresolvedCount} doublons à trancher · Voir ↑`}
-            </span>
-          </button>
-        ) : (
-          <p className="truncate text-center text-[11px] text-muted-foreground sm:text-left">
-            {summaryParts.length > 0
-              ? `Prêt à enregistrer : ${summaryParts.join(" · ")}`
-              : "Aucun plat sélectionné à enregistrer."}
-          </p>
-        )}
+        {effectiveStep === "reunite_and_edit" ? (
+          conflicts.length > 0 ? (
+            <>
+              <p className="truncate text-center text-[11px] font-medium text-amber-800 dark:text-amber-300 sm:text-left">
+                {conflicts.length} doublon{conflicts.length > 1 ? "s" : ""}{" "}
+                détecté{conflicts.length > 1 ? "s" : ""} — à trancher à
+                l&apos;étape suivante
+              </p>
 
-        <div className="flex items-center gap-2 sm:justify-end">
-          <Button
-            type="button"
-            variant="outline"
-            className="min-h-11 shrink-0 rounded-xl px-3.5"
-            onClick={onBack}
-            disabled={isCommitting}
-          >
-            Retour
-          </Button>
-          <Button
-            type="button"
-            className="min-h-11 flex-1 gap-1.5 rounded-xl px-4 sm:flex-initial"
-            onClick={handleCommit}
-            disabled={
-              unresolvedCount > 0 || isCommitting || totalToPersist === 0
-            }
-          >
-            {isCommitting ? (
-              <Loader2 className="size-4 animate-spin" />
+              <div className="flex items-center gap-2 sm:justify-end">
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="tap-press min-h-11 shrink-0 rounded-xl px-3.5"
+                  onClick={onBack}
+                >
+                  Retour
+                </Button>
+                <Button
+                  type="button"
+                  className="tap-press min-h-11 flex-1 gap-1.5 rounded-xl px-4 sm:flex-initial"
+                  onClick={() => goToStep("resolve_conflicts")}
+                  disabled={includedCount === 0}
+                >
+                  <span>Continuer vers les doublons ({conflicts.length})</span>
+                  <ArrowRight className="size-4 shrink-0" />
+                </Button>
+              </div>
+            </>
+          ) : (
+            <>
+              <p className="truncate text-center text-[11px] text-muted-foreground sm:text-left">
+                {summaryParts.length > 0
+                  ? `Prêt à enregistrer : ${summaryParts.join(" · ")}`
+                  : "Aucun plat sélectionné à enregistrer."}
+              </p>
+
+              <div className="flex items-center gap-2 sm:justify-end">
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="tap-press min-h-11 shrink-0 rounded-xl px-3.5"
+                  onClick={onBack}
+                  disabled={isCommitting}
+                >
+                  Retour
+                </Button>
+                <Button
+                  type="button"
+                  className="tap-press min-h-11 flex-1 gap-1.5 rounded-xl px-4 sm:flex-initial"
+                  onClick={handleCommit}
+                  disabled={isCommitting || totalToPersist === 0}
+                >
+                  {isCommitting ? (
+                    <Loader2 className="size-4 animate-spin" />
+                  ) : (
+                    <Check className="size-4" />
+                  )}
+                  <span className="sm:hidden">
+                    Enregistrer
+                    {totalToPersist > 0 ? ` (${totalToPersist})` : ""}
+                  </span>
+                  <span className="hidden sm:inline">
+                    Enregistrer dans mes idées
+                  </span>
+                </Button>
+              </div>
+            </>
+          )
+        ) : (
+          <>
+            {unresolvedCount > 0 ? (
+              <button
+                type="button"
+                onClick={scrollToFirstUnresolved}
+                className="tap-press flex min-h-8 w-full items-center justify-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-amber-900 transition-colors hover:bg-amber-500/20 dark:text-amber-200"
+              >
+                <AlertCircle className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                <span>
+                  {unresolvedCount === 1
+                    ? "1 doublon à trancher · Voir ↑"
+                    : `${unresolvedCount} doublons à trancher · Voir ↑`}
+                </span>
+              </button>
             ) : (
-              <Check className="size-4" />
+              <p className="truncate text-center text-[11px] text-muted-foreground sm:text-left">
+                {summaryParts.length > 0
+                  ? `Prêt à enregistrer : ${summaryParts.join(" · ")}`
+                  : "Aucun plat sélectionné à enregistrer."}
+              </p>
             )}
-            <span className="sm:hidden">
-              Enregistrer
-              {totalToPersist > 0 && unresolvedCount === 0
-                ? ` (${totalToPersist})`
-                : ""}
-            </span>
-            <span className="hidden sm:inline">Enregistrer dans mes idées</span>
-          </Button>
-        </div>
+
+            <div className="flex items-center gap-2 sm:justify-end">
+              <Button
+                type="button"
+                variant="outline"
+                className="tap-press min-h-11 shrink-0 gap-1.5 rounded-xl px-3.5"
+                onClick={() => goToStep("reunite_and_edit")}
+                disabled={isCommitting}
+              >
+                <ArrowLeft className="size-4 shrink-0" />
+                <span>Retour aux plats</span>
+              </Button>
+              <Button
+                type="button"
+                className="tap-press min-h-11 flex-1 gap-1.5 rounded-xl px-4 sm:flex-initial"
+                onClick={handleCommit}
+                disabled={
+                  unresolvedCount > 0 || isCommitting || totalToPersist === 0
+                }
+              >
+                {isCommitting ? (
+                  <Loader2 className="size-4 animate-spin" />
+                ) : (
+                  <Check className="size-4" />
+                )}
+                <span className="sm:hidden">
+                  Enregistrer
+                  {totalToPersist > 0 && unresolvedCount === 0
+                    ? ` (${totalToPersist})`
+                    : ""}
+                </span>
+                <span className="hidden sm:inline">
+                  Enregistrer dans mes idées
+                </span>
+              </Button>
+            </div>
+          </>
+        )}
       </div>
     </div>
   )

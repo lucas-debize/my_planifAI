@@ -243,6 +243,74 @@ export async function listPersonalMeals(
     .sort((a, b) => a.name.localeCompare(b.name, "fr"))
 }
 
+export async function listMealsByIds(
+  supabase: Client,
+  scope: MealScope,
+  ids: readonly string[]
+): Promise<MealWithIngredients[]> {
+  if (ids.length === 0) return []
+
+  const uniqueIds = [...new Set(ids)]
+  let memberNamesById: Map<string, string> | undefined
+
+  if (scope.type === "family") {
+    const { data: members } = await supabase
+      .from("family_members")
+      .select("user_id, display_name")
+      .eq("family_id", scope.familyId)
+    memberNamesById = new Map<string, string>(
+      (members ?? []).map((m) => [m.user_id, m.display_name || "Membre"])
+    )
+  }
+
+  const byId = new Map<string, MealWithIngredients>()
+  const CHUNK_SIZE = 100
+
+  for (let offset = 0; offset < uniqueIds.length; offset += CHUNK_SIZE) {
+    const chunk = uniqueIds.slice(offset, offset + CHUNK_SIZE)
+    let query = supabase.from("meals").select(MEAL_SELECT).in("id", chunk)
+    if (scope.type === "family") {
+      query = query.eq("family_id", scope.familyId)
+    } else {
+      query = query.eq("user_id", scope.userId).is("family_id", null)
+    }
+
+    const res = await query
+    let rows: Parameters<typeof mapMeal>[0][] = res.data ?? []
+    let error = res.error
+
+    if (error && /quantity/i.test(error.message)) {
+      let legacyQuery = supabase
+        .from("meals")
+        .select(MEAL_SELECT_LEGACY)
+        .in("id", chunk)
+      if (scope.type === "family") {
+        legacyQuery = legacyQuery.eq("family_id", scope.familyId)
+      } else {
+        legacyQuery = legacyQuery
+          .eq("user_id", scope.userId)
+          .is("family_id", null)
+      }
+      const legacyRes = await legacyQuery
+      rows = legacyRes.data ?? []
+      error = legacyRes.error
+    }
+    if (error) throw new Error(error.message)
+
+    for (const row of rows) {
+      const meal = mapMeal(row, memberNamesById)
+      byId.set(meal.id, meal)
+    }
+  }
+
+  const ordered: MealWithIngredients[] = []
+  for (const id of ids) {
+    const meal = byId.get(id)
+    if (meal) ordered.push(meal)
+  }
+  return ordered
+}
+
 export async function getMeal(
   supabase: Client,
   scope: MealScope,
@@ -315,8 +383,10 @@ function normalizeIngredientInputs(
 export async function createMeals(
   supabase: Client,
   scope: MealScope,
-  inputs: readonly NewMealInput[]
+  inputs: readonly NewMealInput[],
+  options?: { allowDuplicates?: boolean }
 ): Promise<MealRef[]> {
+  const allowDuplicates = options?.allowDuplicates === true
   const distinct = new Map<
     string,
     {
@@ -326,16 +396,18 @@ export async function createMeals(
       ingredients: { name: string; quantity: string | null }[]
     }
   >()
-  const ordered = inputs.map((input) => {
+  const ordered = inputs.map((input, index) => {
     const name = displayName(input.name)
     if (!name || name.length > 80) throw new Error("NAME_REQUIRED")
     const origin = input.origin ?? "user"
     const ingredients = normalizeIngredientInputs(input.ingredientNames)
-    const key = JSON.stringify([
-      normalizeName(name),
-      origin,
-      ingredients.map((item) => [normalizeName(item.name), item.quantity]),
-    ])
+    const key = allowDuplicates
+      ? `dup:${index}`
+      : JSON.stringify([
+          normalizeName(name),
+          origin,
+          ingredients.map((item) => [normalizeName(item.name), item.quantity]),
+        ])
     const existing = distinct.get(key)
     if (existing) return existing
     const meal = { id: crypto.randomUUID(), name, origin, ingredients }
