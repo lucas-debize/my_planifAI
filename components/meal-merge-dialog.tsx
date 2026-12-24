@@ -44,7 +44,7 @@ export function MealMergeDialog({
             </DialogTitle>
           </div>
           <DialogDescription className="text-xs text-muted-foreground pt-1">
-            Un plat avec un titre proche existe déjà dans vos idées. Choisissez comment vous souhaitez gérer cette recette.
+            Un plat proche existe déjà dans vos idées.
           </DialogDescription>
         </DialogHeader>
 
@@ -54,7 +54,7 @@ export function MealMergeDialog({
             {/* Version actuelle */}
             <div className="flex min-w-0 flex-col gap-2 rounded-xl border border-line bg-muted/30 p-3">
               <span className="min-w-0 break-words text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                Version actuelle (dans vos idées)
+                Dans vos idées
               </span>
               <p className="font-fraunces min-w-0 break-words text-base font-bold text-ink">
                 {existingMeal.name}
@@ -128,7 +128,7 @@ export function MealMergeDialog({
           >
             <span className="flex min-w-0 items-center gap-1.5">
               <RefreshCw className="size-3.5 shrink-0" />
-              <span className="truncate">Même plat, remplacer la recette</span>
+              <span className="truncate">Remplacer la recette</span>
             </span>
             <ArrowRight className="size-3.5 shrink-0" />
           </Button>
@@ -142,7 +142,7 @@ export function MealMergeDialog({
           >
             <span className="flex min-w-0 items-center gap-1.5">
               <Copy className="size-3.5 shrink-0" />
-              <span className="truncate">Plats différents, garder les deux</span>
+              <span className="truncate">Garder les deux</span>
             </span>
             <ArrowRight className="size-3.5 shrink-0" />
           </Button>
@@ -155,7 +155,7 @@ export function MealMergeDialog({
             onClick={() => onResolve("keep_existing")}
           >
             <X className="size-3.5 shrink-0 mr-1" />
-            <span>Même plat, garder l&apos;existant</span>
+            <span>Garder l&apos;existant</span>
           </Button>
         </div>
       </DialogContent>

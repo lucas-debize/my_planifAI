@@ -481,7 +481,8 @@ export function ImportReviewPanel({
       return (
         <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:text-amber-300">
           <AlertCircle className="size-3" />
-          <span>Sans ingrédients</span>
+          <span className="sm:hidden">Vide</span>
+          <span className="hidden sm:inline">Sans ingrédients</span>
         </span>
       )
     }
@@ -489,20 +490,23 @@ export function ImportReviewPanel({
       return (
         <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
           <Sparkles className="size-3" />
-          <span>Recette IA ({count})</span>
+          <span className="sm:hidden">IA ({count})</span>
+          <span className="hidden sm:inline">Recette IA ({count})</span>
         </span>
       )
     }
     if (item.recipeSource === "extracted") {
       return (
         <span className="inline-flex items-center rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-ink">
-          Recette extraite ({count})
+          <span className="sm:hidden">Extraite ({count})</span>
+          <span className="hidden sm:inline">Recette extraite ({count})</span>
         </span>
       )
     }
     return (
       <span className="inline-flex items-center rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
-        Recette par défaut ({count})
+        <span className="sm:hidden">Défaut ({count})</span>
+        <span className="hidden sm:inline">Recette par défaut ({count})</span>
       </span>
     )
   }
@@ -559,8 +563,8 @@ export function ImportReviewPanel({
         </div>
 
         {/* Ligne 2 : badges + actions */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line/50 px-2.5 py-2">
-          <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-line/50 px-2.5 py-2">
+          <div className="flex items-center gap-1.5">
             {item.occurrences > 1 ? (
               <span
                 title={`Détecté ${item.occurrences} fois dans ce planning`}
@@ -572,7 +576,7 @@ export function ImportReviewPanel({
             {renderRecipeBadge(item)}
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex items-center gap-1 sm:gap-1.5">
             {item.mergedFrom && item.mergedFrom.length > 0 ? (
               <Button
                 type="button"
@@ -580,9 +584,11 @@ export function ImportReviewPanel({
                 size="sm"
                 className="tap-press min-h-9 gap-1 rounded-lg border-line bg-bg px-2 text-xs text-ink"
                 onClick={() => handleSplit(item.id)}
+                aria-label="Séparer les plats"
+                title="Séparer"
               >
                 <Unlink2 className="size-3.5" />
-                <span>Séparer</span>
+                <span className="hidden sm:inline">Séparer</span>
               </Button>
             ) : null}
 
@@ -593,6 +599,7 @@ export function ImportReviewPanel({
               className="tap-press min-h-9 gap-1 rounded-lg border-line bg-bg px-2 text-xs text-ink"
               onClick={() => handleRegenerateRecipe(item)}
               disabled={isRegenerating || !item.title.trim()}
+              aria-label="Régénérer la recette"
               title="Régénérer une recette basique pour ce plat"
             >
               {isRegenerating ? (
@@ -600,7 +607,7 @@ export function ImportReviewPanel({
               ) : (
                 <Sparkles className="size-3.5 text-primary" />
               )}
-              <span>Régénérer</span>
+              <span className="hidden sm:inline">Régénérer</span>
             </Button>
 
             {otherItems.length > 0 ? (
@@ -659,7 +666,6 @@ export function ImportReviewPanel({
           <div className="border-t border-line/60 bg-bg/60 p-3 text-xs">
             <div className="mb-2 flex items-center justify-between text-[11px] text-muted-foreground">
               <span>Ingrédients ({item.ingredients.length})</span>
-              <span>Modifiables ci-dessous</span>
             </div>
 
             <div className="flex max-h-44 flex-col gap-1.5 overflow-y-auto pr-0.5">
@@ -932,7 +938,7 @@ export function ImportReviewPanel({
               </div>
 
               {hasAutoMergedExactDuplicates ? (
-                <p className="text-[11px] leading-snug text-muted-foreground">
+                <p className="hidden text-[11px] leading-snug text-muted-foreground sm:block">
                   Doublons exacts regroupés automatiquement (badge ×N).
                 </p>
               ) : null}
@@ -940,11 +946,11 @@ export function ImportReviewPanel({
 
             {/* Conseil étape 1 quand il y a au moins 2 plats et des doublons */}
             {items.length >= 2 && conflicts.length > 0 ? (
-              <div className="flex items-start gap-2 rounded-xl border border-primary/25 bg-primary/8 px-3 py-2.5 text-xs text-ink">
+              <div className="hidden items-start gap-2 rounded-xl border border-primary/25 bg-primary/8 px-3 py-2 text-xs text-ink sm:flex">
                 <Link2 className="mt-0.5 size-4 shrink-0 text-primary" />
                 <span>
-                  Étape 1 : réunissez d&apos;abord les plats qui forment un seul
-                  repas avant de trancher les doublons.
+                  Réunissez d&apos;abord les plats d&apos;un même repas avant de
+                  trancher les doublons.
                 </span>
               </div>
             ) : null}
@@ -968,7 +974,7 @@ export function ImportReviewPanel({
                     <Link2 className="size-4 text-primary" />
                     <span>Plats composés à réunir ?</span>
                   </h3>
-                  <span className="text-[11px] text-muted-foreground">
+                  <span className="hidden text-[11px] text-muted-foreground sm:inline">
                     Regroupez en 1 clic les accompagnements d&apos;un même repas
                   </span>
                 </div>
@@ -989,7 +995,7 @@ export function ImportReviewPanel({
                   <h3 className="font-fraunces text-base font-bold text-ink">
                     {otherSectionHeading}
                   </h3>
-                  <span className="text-[11px] text-muted-foreground">
+                  <span className="hidden text-[11px] text-muted-foreground sm:inline">
                     Titres et ingrédients modifiables avant enregistrement
                   </span>
                 </div>
@@ -1127,19 +1133,19 @@ export function ImportReviewPanel({
                         options={[
                           {
                             value: "keep_existing",
-                            label: "Même plat, garder l'existant",
+                            label: "Garder l'existant",
                             icon: (
                               <ShieldCheck className="size-4 text-primary" />
                             ),
                           },
                           {
                             value: "replace_existing",
-                            label: "Même plat, remplacer la recette",
+                            label: "Remplacer la recette",
                             icon: <RefreshCw className="size-4 text-primary" />,
                           },
                           {
                             value: "keep_both",
-                            label: "Plats différents, garder les deux",
+                            label: "Garder les deux",
                             icon: (
                               <Copy className="size-4 text-muted-foreground" />
                             ),
@@ -1183,17 +1189,17 @@ export function ImportReviewPanel({
                       options={[
                         {
                           value: "keep_first",
-                          label: `Même plat, garder « ${first.title} »`,
+                          label: `Garder « ${first.title} »`,
                           icon: <ShieldCheck className="size-4 text-primary" />,
                         },
                         {
                           value: "replace_with_second",
-                          label: `Même plat, remplacer par « ${second.title} »`,
+                          label: `Remplacer par « ${second.title} »`,
                           icon: <RefreshCw className="size-4 text-primary" />,
                         },
                         {
                           value: "keep_both",
-                          label: "Plats différents, garder les deux",
+                          label: "Garder les deux",
                           icon: (
                             <Copy className="size-4 text-muted-foreground" />
                           ),
@@ -1234,7 +1240,12 @@ export function ImportReviewPanel({
                   onClick={() => goToStep("resolve_conflicts")}
                   disabled={includedCount === 0}
                 >
-                  <span>Continuer vers les doublons ({conflicts.length})</span>
+                  <span className="sm:hidden">
+                    Doublons ({conflicts.length})
+                  </span>
+                  <span className="hidden sm:inline">
+                    Continuer vers les doublons ({conflicts.length})
+                  </span>
                   <ArrowRight className="size-4 shrink-0" />
                 </Button>
               </div>
@@ -1311,7 +1322,8 @@ export function ImportReviewPanel({
                 disabled={isCommitting}
               >
                 <ArrowLeft className="size-4 shrink-0" />
-                <span>Retour aux plats</span>
+                <span className="sm:hidden">Retour</span>
+                <span className="hidden sm:inline">Retour aux plats</span>
               </Button>
               <Button
                 type="button"

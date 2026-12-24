@@ -6,8 +6,10 @@ import { useRouter } from "next/navigation"
 import {
   AlertCircle,
   Camera,
+  CheckCircle2,
   CopyCheck,
   Download,
+  Loader2,
   MoreHorizontal,
   Plus,
   Search,
@@ -56,6 +58,7 @@ import {
   importFamilyMealsAction,
   deleteMeal,
   deleteAllMealsAction,
+  fillMissingRecipesBatchAction,
 } from "@/lib/actions/meals"
 import {
   createReviewDraftItems,
@@ -68,7 +71,10 @@ import {
 } from "@/lib/domain/meals-export"
 import { actionErrorMessage } from "@/lib/errors"
 import { tapFeedback } from "@/hooks/use-press"
-import type { MealWithIngredients } from "@/lib/domain/meals"
+import {
+  getMealsNeedingIngredients,
+  type MealWithIngredients,
+} from "@/lib/domain/meals"
 
 export function IdeasBoard({
   meals,
@@ -101,6 +107,16 @@ export function IdeasBoard({
   const [isDeleting, setIsDeleting] = useState(false)
   const [confirmClearAllOpen, setConfirmClearAllOpen] = useState(false)
   const [isClearingAll, setIsClearingAll] = useState(false)
+  const [bulkFillProgress, setBulkFillProgress] = useState<{
+    current: number
+    total: number
+  } | null>(null)
+  const [bulkFillResult, setBulkFillResult] = useState<{
+    updatedCount: number
+    skippedNames: string[]
+  } | null>(null)
+
+  const isBulkFilling = bulkFillProgress !== null
 
   async function handleBackupFileSelected(file: File | undefined) {
     if (!file) return
@@ -166,6 +182,48 @@ export function IdeasBoard({
     () => findCatalogDuplicatePairs(meals).length,
     [meals]
   )
+
+  const mealsWithoutIngredients = useMemo(
+    () => getMealsNeedingIngredients(meals),
+    [meals]
+  )
+
+  async function handleBulkFillMissingRecipes() {
+    if (isBulkFilling || mealsWithoutIngredients.length === 0) return
+
+    const targetIds = mealsWithoutIngredients.map((meal) => meal.id)
+    const total = targetIds.length
+    const BATCH_SIZE = 15
+
+    setBulkFillProgress({ current: 0, total })
+    let totalUpdated = 0
+    const skippedNames: string[] = []
+
+    try {
+      for (let offset = 0; offset < targetIds.length; offset += BATCH_SIZE) {
+        const chunk = targetIds.slice(offset, offset + BATCH_SIZE)
+        const res = await fillMissingRecipesBatchAction(chunk)
+        totalUpdated += res.updatedCount
+        skippedNames.push(...res.skippedNames)
+        setBulkFillProgress({
+          current: Math.min(offset + chunk.length, total),
+          total,
+        })
+      }
+      router.refresh()
+      setBulkFillResult({
+        updatedCount: totalUpdated,
+        skippedNames,
+      })
+    } catch (err) {
+      if (totalUpdated > 0) {
+        router.refresh()
+      }
+      toast.error(actionErrorMessage(err))
+    } finally {
+      setBulkFillProgress(null)
+    }
+  }
 
   const importableMeals = isFamilyMode ? personalMeals : familyMeals
 
@@ -257,8 +315,24 @@ export function IdeasBoard({
                 className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium"
               >
                 <Sparkles className="size-4 text-primary" />
-                <span>Analyser planning ou recettes (photo, texte)</span>
+                <span>Analyser (photo / texte)</span>
               </DropdownMenuItem>
+              {mealsWithoutIngredients.length > 0 ? (
+                <DropdownMenuItem
+                  onClick={handleBulkFillMissingRecipes}
+                  disabled={isBulkFilling}
+                  className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium"
+                >
+                  {isBulkFilling ? (
+                    <Loader2 className="size-4 animate-spin text-primary" />
+                  ) : (
+                    <Sparkles className="size-4 text-primary" />
+                  )}
+                  <span>
+                    Compléter les recettes vides ({mealsWithoutIngredients.length})
+                  </span>
+                </DropdownMenuItem>
+              ) : null}
               <DropdownMenuItem
                 onClick={() => setDuplicatesOpen(true)}
                 className="flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs font-medium"
@@ -279,7 +353,7 @@ export function IdeasBoard({
                   className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium"
                 >
                   <Download className="size-4 text-muted-foreground" />
-                  <span>Exporter mes idées (JSON, Texte)</span>
+                  <span>Exporter (.json / .txt)</span>
                 </DropdownMenuItem>
               ) : null}
               <DropdownMenuItem
@@ -287,7 +361,7 @@ export function IdeasBoard({
                 className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium"
               >
                 <Upload className="size-4 text-muted-foreground" />
-                <span>Importer une sauvegarde (.json)</span>
+                <span>Importer (.json)</span>
               </DropdownMenuItem>
               {importableMeals.length > 0 ? (
                 <DropdownMenuItem
@@ -362,6 +436,34 @@ export function IdeasBoard({
             </Link>
           </Button>
         </div>
+
+        {mealsWithoutIngredients.length > 0 || bulkFillProgress ? (
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-primary/25 bg-primary/5 px-3 py-2">
+            <div className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-ink">
+              <AlertCircle className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+              <span className="truncate">
+                {bulkFillProgress
+                  ? `Complétion ${bulkFillProgress.current}/${bulkFillProgress.total}...`
+                  : `${mealsWithoutIngredients.length} sans ingrédients`}
+              </span>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={isBulkFilling}
+              onClick={handleBulkFillMissingRecipes}
+              className="tap-press h-8 shrink-0 gap-1.5 rounded-lg border-primary/30 bg-surface px-2.5 text-xs font-semibold text-primary hover:bg-primary/10 hover:text-primary"
+            >
+              {isBulkFilling ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="size-3.5" />
+              )}
+              <span>{isBulkFilling ? "En cours..." : "Compléter"}</span>
+            </Button>
+          </div>
+        ) : null}
       </div>
 
       {meals.length === 0 ? (
@@ -615,6 +717,53 @@ export function IdeasBoard({
         scopeDisplayName={scopeDisplayName}
       />
 
+      {/* Dialogue de confirmation après complétion groupée des recettes */}
+      <Dialog
+        open={bulkFillResult !== null}
+        onOpenChange={(open) => {
+          if (!open) setBulkFillResult(null)
+        }}
+      >
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <div className="flex items-center gap-2.5">
+              <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                <CheckCircle2 className="size-5" />
+              </div>
+              <DialogTitle className="font-fraunces text-lg text-ink">
+                Ingrédients ajoutés
+              </DialogTitle>
+            </div>
+            {bulkFillResult ? (
+              <DialogDescription className="pt-1.5 text-sm text-ink">
+                {bulkFillResult.updatedCount} idée
+                {bulkFillResult.updatedCount > 1 ? "s" : ""} complétée
+                {bulkFillResult.updatedCount > 1 ? "s" : ""} avec des
+                ingrédients par défaut.
+              </DialogDescription>
+            ) : null}
+          </DialogHeader>
+
+          {bulkFillResult && bulkFillResult.skippedNames.length > 0 ? (
+            <p className="rounded-xl border border-line bg-bg/70 px-3 py-2 text-xs text-muted-foreground">
+              {bulkFillResult.skippedNames.length} non complétée
+              {bulkFillResult.skippedNames.length > 1 ? "s" : ""} (non-plats ou
+              inconnus)
+            </p>
+          ) : null}
+
+          <DialogFooter className="mt-1">
+            <Button
+              type="button"
+              className="tap-press min-h-11 w-full rounded-xl font-semibold sm:w-auto"
+              onClick={() => setBulkFillResult(null)}
+            >
+              Valider
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       {/* Dialogue de revue d'une sauvegarde JSON importée */}
       <Dialog
         open={backupReviewItems !== null}
@@ -633,8 +782,7 @@ export function IdeasBoard({
                   Importer une sauvegarde
                 </DialogTitle>
                 <DialogDescription className="text-xs text-muted-foreground">
-                  Vérifiez les recettes de votre fichier et tranchez les
-                  éventuels doublons avant d&apos;enregistrer dans votre carnet.
+                  Vérifiez les recettes avant d&apos;importer.
                 </DialogDescription>
               </div>
             </div>
@@ -752,7 +900,7 @@ function MealCardItem({
               e.preventDefault()
             }
           }}
-          className="tap-press flex min-h-24 flex-col justify-between p-4"
+          className="tap-press flex min-h-0 flex-col justify-between p-3.5 sm:p-4"
         >
           <div>
             <div className="flex items-start justify-between gap-2">
@@ -760,12 +908,10 @@ function MealCardItem({
                 {meal.name}
               </p>
               <div className="flex shrink-0 items-center gap-1.5">
-                {meal.ingredients.length === 0 ? (
-                  <span
-                    title="Aucun ingrédient renseigné"
-                    className="flex size-5 items-center justify-center rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400"
-                  >
-                    <AlertCircle className="size-3.5" />
+                {meal.isBigMeal ? (
+                  <span className="inline-flex items-center gap-0.5 rounded-full border border-primary/25 bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">
+                    <span aria-hidden="true">🍲</span>
+                    <span>Gros</span>
                   </span>
                 ) : null}
                 {isFamilyMode ? (
@@ -782,21 +928,15 @@ function MealCardItem({
               </div>
             </div>
             {meal.ingredients.length === 0 ? (
-              <div className="mt-1 flex items-center gap-1.5 text-xs font-medium text-amber-600 dark:text-amber-400">
-                <AlertCircle className="size-3.5 shrink-0" />
+              <span className="mt-1.5 inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                <AlertCircle className="size-3 shrink-0" />
                 <span>Sans ingrédients</span>
-              </div>
+              </span>
             ) : (
               <p className="mt-1 text-xs font-medium text-muted-foreground sm:text-sm">
                 {ingredientCountLabel(meal.ingredients.length)}
               </p>
             )}
-          </div>
-          <div className="mt-3 flex items-center justify-between text-[11px] font-semibold text-muted-foreground/70 transition-colors group-hover:text-primary">
-            <span>Modifier le plat</span>
-            <span className="transform transition-transform group-hover:translate-x-1">
-              →
-            </span>
           </div>
         </Link>
       </div>

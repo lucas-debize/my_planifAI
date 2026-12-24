@@ -2,7 +2,7 @@
 
 import { useState } from "react"
 import { useRouter } from "next/navigation"
-import { Sparkles } from "lucide-react"
+import { CalendarDays, Sparkles } from "lucide-react"
 import { toast } from "sonner"
 import { PageHeader } from "@/components/page-header"
 import { MealForm } from "@/components/meal-form"
@@ -34,10 +34,6 @@ export function NewMealPage({
   const isSlot = Boolean(date && slotKind)
   const parsedDate = date ? parseISODate(date) : null
   const dateLabel = parsedDate ? slotTitleDate(parsedDate) : date
-  const title =
-    isSlot && slotKind && dateLabel
-      ? `Nouvelle idée · ${SLOT_LABEL[slotKind]} · ${dateLabel}`
-      : "Nouvelle idée"
 
   async function assignToSlotOrNavigate(saved: MealWithIngredients) {
     if (isSlot && date && slotKind) {
@@ -75,7 +71,7 @@ export function NewMealPage({
   return (
     <>
       <PageHeader
-        title={title}
+        title="Nouvelle idée"
         backHref={isSlot ? "/semaine" : "/idees"}
         backLabel={isSlot ? "Retour au planning" : "Retour aux idées"}
         actions={
@@ -92,7 +88,15 @@ export function NewMealPage({
           </Button>
         }
       />
-      <div className="px-4 pb-8 md:max-w-lg md:px-8">
+      <div className="px-4 pt-4 pb-8 md:max-w-lg md:px-8">
+        {isSlot && slotKind && dateLabel ? (
+          <div className="mb-4 inline-flex items-center gap-1.5 rounded-full border border-primary/25 bg-primary/8 px-3 py-1 text-xs font-semibold text-primary">
+            <CalendarDays className="size-3.5 shrink-0" />
+            <span>
+              {SLOT_LABEL[slotKind]} · {dateLabel}
+            </span>
+          </div>
+        ) : null}
         <MealForm
           initialName={initialName}
           knownIngredients={knownIngredients}

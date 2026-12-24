@@ -123,7 +123,7 @@ export function DuplicateConflictCard<T extends string>({
                 <span className="min-w-0 flex-1">
                   <span className="block min-w-0 break-words">{option.label}</span>
                   {option.description ? (
-                    <span className="mt-0.5 block min-w-0 break-words text-[11px] font-normal text-muted-foreground">
+                    <span className="mt-0.5 hidden min-w-0 break-words text-[11px] font-normal text-muted-foreground sm:block">
                       {option.description}
                     </span>
                   ) : null}

@@ -1,7 +1,7 @@
 "use client"
 
 import { useMemo, useState } from "react"
-import { CheckCircle2, Copy, Info, RefreshCw, ShieldCheck } from "lucide-react"
+import { CheckCircle2, Copy, RefreshCw, ShieldCheck } from "lucide-react"
 import { toast } from "sonner"
 import {
   Dialog,
@@ -108,19 +108,19 @@ export function CatalogDuplicatesDialog({
       ? [
           {
             value: "keep_first",
-            label: `Même plat, garder « ${currentPair.first.name} »`,
+            label: `Garder « ${currentPair.first.name} »`,
             description: `Supprime « ${currentPair.second.name} » et réaffecte ses créneaux`,
             icon: <ShieldCheck className="size-4 text-primary" />,
           },
           {
             value: "keep_second",
-            label: `Même plat, remplacer par « ${currentPair.second.name} »`,
+            label: `Remplacer par « ${currentPair.second.name} »`,
             description: `Supprime « ${currentPair.first.name} » et réaffecte ses créneaux`,
             icon: <RefreshCw className="size-4 text-primary" />,
           },
           {
             value: "keep_both",
-            label: "Plats différents, garder les deux",
+            label: "Garder les deux",
             description: "Conserve les deux plats séparément dans le carnet",
             icon: <Copy className="size-4 text-muted-foreground" />,
           },
@@ -132,11 +132,10 @@ export function CatalogDuplicatesDialog({
       <DialogContent mobileLayout="fullscreen" className="sm:max-w-2xl">
         <DialogHeader className="shrink-0 border-b border-line bg-surface px-4 pb-3 pt-[max(0.875rem,env(safe-area-inset-top))] pr-14 sm:px-6 sm:py-4 sm:pr-14">
           <DialogTitle className="font-fraunces text-lg sm:text-xl text-ink">
-            Nettoyer les doublons du carnet
+            Doublons du carnet
           </DialogTitle>
           <DialogDescription className="text-xs text-muted-foreground">
-            Comparez les plats proches détectés dans vos idées et choisissez
-            ceux à fusionner ou à conserver séparément.
+            Fusionnez les plats proches ou conservez-les séparément.
           </DialogDescription>
         </DialogHeader>
 
@@ -161,14 +160,6 @@ export function CatalogDuplicatesDialog({
                   {pairs.length} doublon{pairs.length > 1 ? "s" : ""} probable
                   {pairs.length > 1 ? "s" : ""} restant
                   {pairs.length > 1 ? "s" : ""}
-                </span>
-              </div>
-
-              <div className="flex items-start gap-2 rounded-xl border border-line bg-bg px-3 py-2 text-xs text-muted-foreground">
-                <Info className="mt-0.5 size-3.5 shrink-0 text-primary" />
-                <span>
-                  En cas de fusion, tous les créneaux de planning utilisant le
-                  plat supprimé sont automatiquement réaffectés au plat conservé.
                 </span>
               </div>
 

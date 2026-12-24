@@ -65,6 +65,10 @@ function findGeneratedRecipe(
   return undefined
 }
 
+function needsDefaultIngredients(meal: ExtractedRecipe): boolean {
+  return meal.detailedIngredients.length === 0
+}
+
 async function enrichMealsWithBasicRecipes(
   meals: readonly ExtractedRecipe[]
 ): Promise<{
@@ -75,7 +79,7 @@ async function enrichMealsWithBasicRecipes(
   const seenNormalized = new Set<string>()
 
   for (const meal of meals) {
-    if (meal.recipeSource === "extracted") continue
+    if (!needsDefaultIngredients(meal)) continue
     const title = meal.title.trim()
     if (!title) continue
     const norm = normalizeName(title)
@@ -93,20 +97,21 @@ async function enrichMealsWithBasicRecipes(
       recipesMap = res.recipes
       if (res.provider === "fallback") {
         fallbackNotice =
-          "L'IA est temporairement indisponible : des recettes basiques locales ont été appliquées. Vous pouvez les modifier ou les régénérer plat par plat."
+          "IA indisponible : des recettes basiques locales ont été appliquées."
       }
     } catch {
       fallbackNotice =
-        "Impossible de joindre l'IA pour générer les recettes basiques : les recettes locales par défaut ont été conservées."
+        "Impossible de joindre l'IA : les ingrédients par défaut locaux ont été conservés."
     }
   }
 
   const inputs: ReviewRecipeInput[] = meals.map((meal) => {
-    if (meal.recipeSource === "extracted") {
+    if (!needsDefaultIngredients(meal)) {
       return {
         title: meal.title,
         detailedIngredients: meal.detailedIngredients,
-        recipeSource: "extracted",
+        isDefaultRecipe: meal.isDefaultRecipe,
+        recipeSource: meal.recipeSource,
         sourceGroupId: meal.sourceGroupId,
         sourceGroupLabel: meal.sourceGroupLabel,
         occurrences: meal.occurrences,
@@ -218,6 +223,26 @@ export function MagicRecipeDialog({
     setTranscribedText("")
   }
 
+  async function prepareReviewMeals(
+    meals: readonly ExtractedRecipe[],
+    options?: { showStepStatus?: boolean; fallbackNotice?: string | null }
+  ): Promise<{ items: ReviewDraftItem[]; fallbackNotice: string | null }> {
+    if (meals.some(needsDefaultIngredients)) {
+      if (options?.showStepStatus) {
+        setScanStatus("2/2 Ingrédients par défaut...")
+      }
+      const enriched = await enrichMealsWithBasicRecipes(meals)
+      return {
+        items: enriched.items,
+        fallbackNotice: enriched.fallbackNotice ?? options?.fallbackNotice ?? null,
+      }
+    }
+    return {
+      items: createReviewDraftItems(meals),
+      fallbackNotice: options?.fallbackNotice ?? null,
+    }
+  }
+
   function handleExtract() {
     if (tab === "photo") {
       if (!photoFile) {
@@ -237,11 +262,13 @@ export function MagicRecipeDialog({
             })
 
             setTranscribedText(result.transcribedText)
-            const draftItems = createReviewDraftItems(result.result.meals)
-            setReviewItems(draftItems)
-            setFallbackNotice(null)
+            const prepared = await prepareReviewMeals(result.result.meals, {
+              showStepStatus: true,
+            })
+            setReviewItems(prepared.items)
+            setFallbackNotice(prepared.fallbackNotice)
             toast.success(
-              `${draftItems.length} recette${draftItems.length > 1 ? "s" : ""} extraite${draftItems.length > 1 ? "s" : ""}`
+              `${prepared.items.length} recette${prepared.items.length > 1 ? "s" : ""} extraite${prepared.items.length > 1 ? "s" : ""}`
             )
             return
           }
@@ -255,14 +282,13 @@ export function MagicRecipeDialog({
           })
 
           setTranscribedText(result.transcribedText)
-          setScanStatus("2/2 Génération des recettes basiques...")
-          const enriched = await enrichMealsWithBasicRecipes(
-            result.result.meals
-          )
-          setReviewItems(enriched.items)
-          setFallbackNotice(enriched.fallbackNotice)
+          const prepared = await prepareReviewMeals(result.result.meals, {
+            showStepStatus: true,
+          })
+          setReviewItems(prepared.items)
+          setFallbackNotice(prepared.fallbackNotice)
           toast.success(
-            `${enriched.items.length} idée${enriched.items.length > 1 ? "s" : ""} détectée${enriched.items.length > 1 ? "s" : ""}`
+            `${prepared.items.length} idée${prepared.items.length > 1 ? "s" : ""} détectée${prepared.items.length > 1 ? "s" : ""}`
           )
         } catch (err) {
           toast.error(actionErrorMessage(err))
@@ -292,11 +318,14 @@ export function MagicRecipeDialog({
             content,
             importMode: "recipe",
           })
-          const draftItems = createReviewDraftItems(batch.meals)
-          setReviewItems(draftItems)
-          setFallbackNotice(batch.fallbackNotice ?? null)
+          const prepared = await prepareReviewMeals(batch.meals, {
+            showStepStatus: true,
+            fallbackNotice: batch.fallbackNotice ?? null,
+          })
+          setReviewItems(prepared.items)
+          setFallbackNotice(prepared.fallbackNotice)
           toast.success(
-            `${draftItems.length} recette${draftItems.length > 1 ? "s" : ""} extraite${draftItems.length > 1 ? "s" : ""}`
+            `${prepared.items.length} recette${prepared.items.length > 1 ? "s" : ""} extraite${prepared.items.length > 1 ? "s" : ""}`
           )
           return
         }
@@ -307,12 +336,14 @@ export function MagicRecipeDialog({
           content,
           importMode: "planning",
         })
-        setScanStatus("2/2 Génération des recettes basiques...")
-        const enriched = await enrichMealsWithBasicRecipes(batch.meals)
-        setReviewItems(enriched.items)
-        setFallbackNotice(enriched.fallbackNotice)
+        const prepared = await prepareReviewMeals(batch.meals, {
+          showStepStatus: true,
+          fallbackNotice: batch.fallbackNotice ?? null,
+        })
+        setReviewItems(prepared.items)
+        setFallbackNotice(prepared.fallbackNotice)
         toast.success(
-          `${enriched.items.length} idée${enriched.items.length > 1 ? "s" : ""} détectée${enriched.items.length > 1 ? "s" : ""}`
+          `${prepared.items.length} idée${prepared.items.length > 1 ? "s" : ""} détectée${prepared.items.length > 1 ? "s" : ""}`
         )
       } catch (err) {
         toast.error(actionErrorMessage(err))
@@ -333,12 +364,12 @@ export function MagicRecipeDialog({
           toast.error("Aucune recette détectée dans le texte corrigé.")
           return
         }
-        const draftItems = createReviewDraftItems(batch.meals)
         setTranscribedText(trimmed)
-        setReviewItems(draftItems)
-        setFallbackNotice(null)
+        const prepared = await prepareReviewMeals(batch.meals)
+        setReviewItems(prepared.items)
+        setFallbackNotice(prepared.fallbackNotice)
         toast.success(
-          `Recettes ré-extraites : ${draftItems.length} recette${draftItems.length > 1 ? "s" : ""} détectée${draftItems.length > 1 ? "s" : ""}`
+          `Recettes ré-extraites : ${prepared.items.length} recette${prepared.items.length > 1 ? "s" : ""} détectée${prepared.items.length > 1 ? "s" : ""}`
         )
         return
       }
@@ -350,12 +381,12 @@ export function MagicRecipeDialog({
         toast.error("Aucun plat détecté dans le texte corrigé.")
         return
       }
-      const enriched = await enrichMealsWithBasicRecipes(batch.meals)
       setTranscribedText(trimmed)
-      setReviewItems(enriched.items)
-      setFallbackNotice(enriched.fallbackNotice)
+      const prepared = await prepareReviewMeals(batch.meals)
+      setReviewItems(prepared.items)
+      setFallbackNotice(prepared.fallbackNotice)
       toast.success(
-        `Planning ré-extrait : ${enriched.items.length} idée${enriched.items.length > 1 ? "s" : ""} détectée${enriched.items.length > 1 ? "s" : ""}`
+        `Planning ré-extrait : ${prepared.items.length} idée${prepared.items.length > 1 ? "s" : ""} détectée${prepared.items.length > 1 ? "s" : ""}`
       )
     } catch (err) {
       toast.error(actionErrorMessage(err))
@@ -366,19 +397,15 @@ export function MagicRecipeDialog({
 
   const dialogTitle = isReviewStep
     ? isRecipeMode
-      ? "Revue des recettes extraites"
-      : "Revue des idées détectées"
+      ? "Revue des recettes"
+      : "Revue des idées"
     : isRecipeMode
-      ? "Analyser une ou plusieurs recettes"
-      : "Scanner un planning papier"
+      ? "Analyser des recettes"
+      : "Analyser planning & liste"
 
   const dialogDescription = isReviewStep
-    ? isRecipeMode
-      ? "Vérifiez les titres et ingrédients extraits, puis tranchez les éventuels doublons avant d'enregistrer dans votre carnet."
-      : "Vérifiez vos idées, réunissez les plats composés et tranchez les doublons avant d'enregistrer dans votre carnet."
-    : isRecipeMode
-      ? "Photographiez une fiche recette ou collez un texte contenant une ou plusieurs recettes avec leurs ingrédients."
-      : "Importez un planning papier ou une liste de repas dans votre carnet d'idées, avec recettes basiques modifiables et gestion des doublons."
+    ? "Vérifiez vos plats avant d'enregistrer."
+    : "Importez un planning, une liste ou des recettes."
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
@@ -456,11 +483,11 @@ export function MagicRecipeDialog({
                       )}
                     />
                     <span className="font-fraunces text-sm font-bold text-ink">
-                      Planning
+                      Planning &amp; Liste
                     </span>
                   </div>
                   <span className="text-[11px] leading-snug text-muted-foreground">
-                    Semainier papier ou liste de plats
+                    Semainier ou liste de plats
                   </span>
                 </button>
 
@@ -491,7 +518,7 @@ export function MagicRecipeDialog({
                     </span>
                   </div>
                   <span className="text-[11px] leading-snug text-muted-foreground">
-                    1 ou plusieurs recettes avec ingrédients
+                    Avec ou sans ingrédients
                   </span>
                 </button>
               </div>
@@ -509,7 +536,8 @@ export function MagicRecipeDialog({
                   onClick={() => setTab("photo")}
                 >
                   <Camera className="size-3.5 shrink-0" />
-                  <span className="truncate whitespace-nowrap">
+                  <span className="sm:hidden">Photo</span>
+                  <span className="hidden truncate whitespace-nowrap sm:inline">
                     {isRecipeMode ? "Photo de recette(s)" : "Photo de planning"}
                   </span>
                 </button>
@@ -524,7 +552,8 @@ export function MagicRecipeDialog({
                   onClick={() => setTab("text")}
                 >
                   <TextQuote className="size-3.5 shrink-0" />
-                  <span className="truncate whitespace-nowrap">
+                  <span className="sm:hidden">Texte</span>
+                  <span className="hidden truncate whitespace-nowrap sm:inline">
                     {isRecipeMode ? "Texte de recette(s)" : "Texte / Liste"}
                   </span>
                 </button>
@@ -605,24 +634,24 @@ export function MagicRecipeDialog({
                       </div>
                     </div>
                   ) : (
-                    <div className="flex flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed border-line bg-bg/50 p-6 text-center">
-                      <div className="flex size-12 items-center justify-center rounded-full bg-primary/10 text-primary">
+                    <div className="flex flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed border-line bg-bg/50 p-4 text-center sm:p-6">
+                      <div className="flex size-11 items-center justify-center rounded-full bg-primary/10 text-primary">
                         {isRecipeMode ? (
-                          <BookOpen className="size-6" />
+                          <BookOpen className="size-5" />
                         ) : (
-                          <Camera className="size-6" />
+                          <Camera className="size-5" />
                         )}
                       </div>
                       <div>
                         <p className="text-sm font-medium text-ink">
                           {isRecipeMode
-                            ? "Photographiez une page ou fiche recette"
-                            : "Photographiez votre planning papier"}
+                            ? "Photo de recette(s)"
+                            : "Photo d'un planning ou d'une liste"}
                         </p>
                         <p className="mt-0.5 text-xs text-muted-foreground">
                           {isRecipeMode
-                            ? "Livre de cuisine, fiche manuscrite ou capture d'écran (1 ou plusieurs recettes)."
-                            : "Semainier manuscrit, feuille sur le frigo ou liste de plats."}
+                            ? "Livre, fiche ou capture d'écran."
+                            : "Semainier manuscrit ou liste de plats."}
                         </p>
                       </div>
                       <div className="flex flex-wrap justify-center gap-2 pt-1">
@@ -649,10 +678,6 @@ export function MagicRecipeDialog({
                       </div>
                     </div>
                   )}
-                  <p className="text-[11px] text-muted-foreground">
-                    Sur smartphone, le bouton « Prendre une photo » ouvre
-                    directement l&apos;appareil photo.
-                  </p>
                 </div>
               ) : (
                 <div className="flex flex-col gap-2">
@@ -661,17 +686,17 @@ export function MagicRecipeDialog({
                     onChange={(e) => setTextContent(e.target.value)}
                     placeholder={
                       isRecipeMode
-                        ? `Collez une ou plusieurs recettes avec leurs ingrédients...\n\nExemple :\nQuiche aux poireaux\n- 1 pâte brisée\n- 3 poireaux\n- 3 oeufs\n- 20 cl crème fraîche\n\nPâtes carbonara\n- 400 g pâtes\n- 200 g lardons\n- 3 oeufs\n- 80 g parmesan`
-                        : `Collez ou dictez un planning ou une liste d'idées de plats...\n\nExemples :\nLundi midi : Haricots verts / Poisson\nLundi soir : Pizza maison\nMardi midi : Lasagnes\nMardi soir : Quiche aux poireaux`
+                        ? "Collez une ou plusieurs recettes (ou noms de plats)...\n\nEx :\nQuiche aux poireaux\n- 1 pâte brisée, 3 poireaux, 3 oeufs"
+                        : "Collez ou dictez un planning ou une liste...\n\nEx :\nLundi midi : Haricots verts / Poisson\nLundi soir : Pizza maison"
                     }
-                    rows={8}
+                    rows={7}
                     className="resize-none bg-surface font-sans text-xs"
                     disabled={isPending}
                   />
-                  <p className="text-[11px] text-muted-foreground">
+                  <p className="hidden text-[11px] text-muted-foreground sm:block">
                     {isRecipeMode
-                      ? "Astuce : vous pouvez coller plusieurs recettes à la suite, leurs ingrédients et quantités seront conservés."
-                      : "Astuce : vous pouvez aussi dicter votre liste au micro du clavier sur mobile."}
+                      ? "Plusieurs recettes acceptées à la suite ; les ingrédients manquants seront complétés."
+                      : "Vous pouvez aussi dicter votre liste au micro du clavier."}
                   </p>
                 </div>
               )}
@@ -700,7 +725,7 @@ export function MagicRecipeDialog({
                 {isPending ? (
                   <>
                     <Loader2 className="size-4 animate-spin" />
-                    <span>
+                    <span className="truncate">
                       {scanStatus ||
                         (isRecipeMode
                           ? "Analyse des recettes..."
@@ -712,7 +737,8 @@ export function MagicRecipeDialog({
                 ) : (
                   <>
                     <Sparkles className="size-4" />
-                    <span>
+                    <span className="sm:hidden">Analyser</span>
+                    <span className="hidden sm:inline">
                       {isRecipeMode
                         ? "Analyser les recettes"
                         : tab === "photo"
