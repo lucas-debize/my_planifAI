@@ -24,6 +24,12 @@ export function actionErrorMessage(
   }
   if (message === "SAME_WEEK") return "Choisis une autre semaine."
   if (message === "UNAUTHENTICATED") return "Reconnecte-toi pour continuer."
+  if (message === "BIG_MEAL_SCHEMA_MISSING") {
+    return "L’option « Gros plat » nécessite la mise à jour de la base Supabase (migration 006_big_meal.sql)."
+  }
+  if (message === "MEAL_NOT_FOUND") {
+    return "Ce plat est introuvable ou a été supprimé."
+  }
   return message
 }
 

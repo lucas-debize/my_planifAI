@@ -10,6 +10,7 @@ import {
   listMealsByIds as listMealsByIdsDomain,
   listPersonalMeals as listPersonalMealsDomain,
   mergeMeals as mergeMealsDomain,
+  setMealBigMeal as setMealBigMealDomain,
   upsertMeal as upsertMealDomain,
   copyMeal as copyMealDomain,
   type MealOrigin,
@@ -70,8 +71,22 @@ export async function upsertMeal(input: {
     ...input,
     origin: "user",
   })
-  revalidateApp()
+  await revalidateApp()
   return meal
+}
+
+export async function setMealBigMealAction(input: {
+  mealId: string
+  isBigMeal: boolean
+}): Promise<{ id: string; isBigMeal: boolean }> {
+  const { supabase, authUid, scope } = await requireScopedContext()
+  const result = await setMealBigMealDomain(
+    supabase,
+    toMealScope(scope, authUid),
+    input
+  )
+  await revalidateApp()
+  return result
 }
 
 export async function batchCreateMealsAction(

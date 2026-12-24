@@ -4,6 +4,7 @@ import {
   resolveMealCopyName,
   knownFromMeals,
   upsertMeal,
+  setMealBigMeal,
   getMeal,
   mergeMeals,
   copyMeal,
@@ -504,6 +505,128 @@ describe("Domaine Planning, Repas & Gestion de Session", () => {
           isBigMeal: false,
         })
         expect(toggledOff.isBigMeal).toBe(false)
+      } finally {
+        await withStore((store) => {
+          store.version = snapshot.version
+          store.seeded = snapshot.seeded
+          store.meals = snapshot.meals
+          store.ingredients = snapshot.ingredients
+          store.meal_ingredients = snapshot.meal_ingredients
+          store.plan_slots = snapshot.plan_slots
+          store.shopping_checks = snapshot.shopping_checks
+        }, true)
+      }
+    })
+
+    it("setMealBigMeal bascule isBigMeal sans toucher aux ingrédients, respecte l'isolation de scope et rejette les IDs invalides", async () => {
+      const supabase = createDevClient()
+      const userId = "11111111-1111-4111-8111-111111111111"
+      const otherUserId = "22222222-2222-4222-8222-222222222222"
+      const personalScope = { type: "personal" as const, userId }
+      const otherPersonalScope = { type: "personal" as const, userId: otherUserId }
+      const familyScope = {
+        type: "family" as const,
+        familyId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        userId,
+        authorName: "Alice",
+      }
+      const snapshot = await withStore((store) => structuredClone(store), false)
+
+      try {
+        const created = await upsertMeal(supabase, personalScope, {
+          name: "Couscous royal",
+          ingredientNames: [
+            { name: "Semoule", quantity: "500g" },
+            { name: "Pois chiches", quantity: "250g" },
+          ],
+          isBigMeal: false,
+        })
+        const familyMeal = await upsertMeal(supabase, familyScope, {
+          name: "Paella familiale",
+          ingredientNames: [{ name: "Riz", quantity: "400g" }],
+          isBigMeal: false,
+        })
+
+        // true -> false -> true en préservant tous les ingrédients et leurs quantités
+        const resTrue = await setMealBigMeal(supabase, personalScope, {
+          mealId: created.id,
+          isBigMeal: true,
+        })
+        expect(resTrue).toEqual({ id: created.id, isBigMeal: true })
+        const afterTrue = await getMeal(supabase, personalScope, created.id)
+        expect(afterTrue?.isBigMeal).toBe(true)
+        expect(afterTrue?.ingredients.map((i) => [i.name, i.quantity])).toEqual([
+          ["Semoule", "500g"],
+          ["Pois chiches", "250g"],
+        ])
+
+        const resFalse = await setMealBigMeal(supabase, personalScope, {
+          mealId: created.id,
+          isBigMeal: false,
+        })
+        expect(resFalse).toEqual({ id: created.id, isBigMeal: false })
+        const afterFalse = await getMeal(supabase, personalScope, created.id)
+        expect(afterFalse?.isBigMeal).toBe(false)
+        expect(afterFalse?.ingredients.map((i) => [i.name, i.quantity])).toEqual([
+          ["Semoule", "500g"],
+          ["Pois chiches", "250g"],
+        ])
+
+        const resTrueAgain = await setMealBigMeal(supabase, personalScope, {
+          mealId: created.id,
+          isBigMeal: true,
+        })
+        expect(resTrueAgain).toEqual({ id: created.id, isBigMeal: true })
+        const afterTrueAgain = await getMeal(supabase, personalScope, created.id)
+        expect(afterTrueAgain?.isBigMeal).toBe(true)
+        expect(afterTrueAgain?.ingredients.map((i) => [i.name, i.quantity])).toEqual([
+          ["Semoule", "500g"],
+          ["Pois chiches", "250g"],
+        ])
+
+        // Isolation de scope : personal ne peut pas modifier un plat family et vice-versa
+        await expect(
+          setMealBigMeal(supabase, familyScope, {
+            mealId: created.id,
+            isBigMeal: false,
+          })
+        ).rejects.toThrow("MEAL_NOT_FOUND")
+
+        await expect(
+          setMealBigMeal(supabase, personalScope, {
+            mealId: familyMeal.id,
+            isBigMeal: true,
+          })
+        ).rejects.toThrow("MEAL_NOT_FOUND")
+
+        await expect(
+          setMealBigMeal(supabase, otherPersonalScope, {
+            mealId: created.id,
+            isBigMeal: false,
+          })
+        ).rejects.toThrow("MEAL_NOT_FOUND")
+
+        // Scope family autorisé sur son propre plat
+        const familyRes = await setMealBigMeal(supabase, familyScope, {
+          mealId: familyMeal.id,
+          isBigMeal: true,
+        })
+        expect(familyRes).toEqual({ id: familyMeal.id, isBigMeal: true })
+
+        // ID vide ou inexistant
+        await expect(
+          setMealBigMeal(supabase, personalScope, {
+            mealId: "   ",
+            isBigMeal: true,
+          })
+        ).rejects.toThrow("MEAL_NOT_FOUND")
+
+        await expect(
+          setMealBigMeal(supabase, personalScope, {
+            mealId: "00000000-0000-4000-8000-000000000000",
+            isBigMeal: true,
+          })
+        ).rejects.toThrow("MEAL_NOT_FOUND")
       } finally {
         await withStore((store) => {
           store.version = snapshot.version

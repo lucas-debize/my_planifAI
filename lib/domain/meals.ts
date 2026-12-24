@@ -565,6 +565,9 @@ export async function createMeals(
   }))
   let { error: mealError } = await supabase.from("meals").insert(mealRows)
   if (isMissingColumnError(mealError, /is_big_meal/i)) {
+    if (mealRows.some((row) => row.is_big_meal)) {
+      throw new Error("BIG_MEAL_SCHEMA_MISSING")
+    }
     const fallbackRows = mealRows.map(({ is_big_meal: _big, ...rest }) => {
       void _big
       return rest
@@ -755,6 +758,9 @@ export async function upsertMeal(
       input.isBigMeal !== undefined &&
       isMissingColumnError(error, /is_big_meal/i)
     ) {
+      if (Boolean(input.isBigMeal)) {
+        throw new Error("BIG_MEAL_SCHEMA_MISSING")
+      }
       const fallbackRes = await runUpdate({ name })
       error = fallbackRes.error
     }
@@ -774,6 +780,9 @@ export async function upsertMeal(
       .select("id")
       .single()
     if (isMissingColumnError(error, /is_big_meal/i)) {
+      if (Boolean(input.isBigMeal)) {
+        throw new Error("BIG_MEAL_SCHEMA_MISSING")
+      }
       const { is_big_meal: _big, ...legacyPayload } = insertPayload
       void _big
       const fallbackRes = await supabase
@@ -792,6 +801,37 @@ export async function upsertMeal(
   const meal = await getMeal(supabase, scope, mealId)
   if (!meal) throw new Error("SAVE_FAILED")
   return meal
+}
+
+export async function setMealBigMeal(
+  supabase: Client,
+  scope: MealScope,
+  input: { mealId: string; isBigMeal: boolean }
+): Promise<{ id: string; isBigMeal: boolean }> {
+  const mealId = input.mealId.trim()
+  if (!mealId) throw new Error("MEAL_NOT_FOUND")
+
+  let query = supabase
+    .from("meals")
+    .update({ is_big_meal: Boolean(input.isBigMeal) })
+    .eq("id", mealId)
+  if (scope.type === "family") {
+    query = query.eq("family_id", scope.familyId)
+  } else {
+    query = query.eq("user_id", scope.userId).is("family_id", null)
+  }
+
+  const { data, error } = await query
+    .select("id, is_big_meal")
+    .maybeSingle()
+
+  if (isMissingColumnError(error, /is_big_meal/i)) {
+    throw new Error("BIG_MEAL_SCHEMA_MISSING")
+  }
+  if (error) throw new Error(error.message)
+  if (!data) throw new Error("MEAL_NOT_FOUND")
+
+  return { id: data.id, isBigMeal: Boolean(data.is_big_meal) }
 }
 
 export async function deleteMeal(

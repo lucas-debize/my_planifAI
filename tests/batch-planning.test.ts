@@ -26,7 +26,7 @@ function runScenario(
   const script = `
     const { createDevClient } = await import(${source("../lib/dev/client.ts")})
     const { withStore } = await import(${source("../lib/dev/store.ts")})
-    const { createMeals, getMeal, listMeals, listPersonalMeals, listMealsByIds, upsertMeal, copyMeal } = await import(${source("../lib/domain/meals.ts")})
+    const { createMeals, getMeal, listMeals, listPersonalMeals, listMealsByIds, upsertMeal, setMealBigMeal, copyMeal } = await import(${source("../lib/domain/meals.ts")})
     const { clearWeekSlots, setMultipleSlots, getWeekSlots } = await import(${source("../lib/domain/slots.ts")})
     const { listWeekIngredients } = await import(${source("../lib/domain/shopping.ts")})
     const { createClient } = await import(${sdkPath})
@@ -481,15 +481,15 @@ describe("Application groupée du planning", () => {
     })
   })
 
-  it("gère gracieusement l'absence de la colonne is_big_meal sans masquer une erreur 23514", () => {
+  it("gère l'absence de la colonne is_big_meal sans perte silencieuse ni masquage d'erreur 23514", () => {
     expect(runScenario(`
       const [created] = await createMeals(client, personal, [
-        { name: "Cassoulet", ingredientNames: [{ name: "Haricots", quantity: "400g" }], isBigMeal: true },
+        { name: "Cassoulet", ingredientNames: [{ name: "Haricots", quantity: "400g" }] },
       ])
       const upserted = await upsertMeal(client, personal, {
         name: "Lasagnes",
         ingredientNames: [{ name: "Pâtes", quantity: "300g" }],
-        isBigMeal: true,
+        isBigMeal: false,
       })
       const updated = await upsertMeal(client, personal, {
         id: upserted.id,
@@ -502,6 +502,32 @@ describe("Application groupée du planning", () => {
       const byIds = await listMealsByIds(client, personal, [created.id, upserted.id])
       const fetched = await getMeal(client, personal, created.id)
       const copied = await copyMeal(client, created.id, family, "Alice")
+
+      const errors = {}
+      try {
+        await setMealBigMeal(client, personal, { mealId: created.id, isBigMeal: true })
+      } catch (e) { errors.setBig = e instanceof Error ? e.message : String(e) }
+      try {
+        await upsertMeal(client, personal, {
+          name: "Pot-au-feu",
+          ingredientNames: [],
+          isBigMeal: true,
+        })
+      } catch (e) { errors.upsertInsertBig = e instanceof Error ? e.message : String(e) }
+      try {
+        await upsertMeal(client, personal, {
+          id: created.id,
+          name: "Cassoulet royal",
+          ingredientNames: [{ name: "Haricots", quantity: "400g" }],
+          isBigMeal: true,
+        })
+      } catch (e) { errors.upsertUpdateBig = e instanceof Error ? e.message : String(e) }
+      try {
+        await createMeals(client, personal, [
+          { name: "Couscous", ingredientNames: [], isBigMeal: true },
+        ])
+      } catch (e) { errors.createBig = e instanceof Error ? e.message : String(e) }
+
       return {
         count: all.length,
         personalCount: personalOnly.length,
@@ -509,6 +535,7 @@ describe("Application groupée du planning", () => {
         quantityKept: fetched.ingredients[0].quantity,
         updatedName: updated.name,
         copiedName: copied.name,
+        errors,
       }
     `, { sdk: true, legacyBigMeal: true })).toEqual({
       count: 2,
@@ -517,6 +544,12 @@ describe("Application groupée du planning", () => {
       quantityKept: "400g",
       updatedName: "Lasagnes maison",
       copiedName: "Cassoulet",
+      errors: {
+        setBig: "BIG_MEAL_SCHEMA_MISSING",
+        upsertInsertBig: "BIG_MEAL_SCHEMA_MISSING",
+        upsertUpdateBig: "BIG_MEAL_SCHEMA_MISSING",
+        createBig: "BIG_MEAL_SCHEMA_MISSING",
+      },
     })
 
     expect(runScenario(`
@@ -532,6 +565,51 @@ describe("Application groupée du planning", () => {
     `, { sdk: true, failBigMealConstraint: true })).toEqual({
       createRejected: true,
       upsertRejected: true,
+    })
+  })
+
+  it("setMealBigMeal fonctionne via le transport SDK Supabase réel et respecte le scope", () => {
+    expect(runScenario(`
+      const created = await upsertMeal(client, personal, {
+        name: "Gratin dauphinois",
+        ingredientNames: [{ name: "Pommes de terre", quantity: "1 kg" }],
+        isBigMeal: false,
+      })
+      const toggledOn = await setMealBigMeal(client, personal, {
+        mealId: created.id,
+        isBigMeal: true,
+      })
+      const toggledOff = await setMealBigMeal(client, personal, {
+        mealId: created.id,
+        isBigMeal: false,
+      })
+      let wrongScopeError = null
+      try {
+        await setMealBigMeal(client, family, {
+          mealId: created.id,
+          isBigMeal: true,
+        })
+      } catch (e) {
+        wrongScopeError = e instanceof Error ? e.message : String(e)
+      }
+      const fetched = await getMeal(client, personal, created.id)
+      return {
+        toggledOnSameId: toggledOn.id === created.id,
+        toggledOnBig: toggledOn.isBigMeal,
+        toggledOffSameId: toggledOff.id === created.id,
+        toggledOffBig: toggledOff.isBigMeal,
+        wrongScopeError,
+        finalIsBigMeal: fetched.isBigMeal,
+        ingredients: fetched.ingredients.map((i) => [i.name, i.quantity]),
+      }
+    `, { sdk: true })).toEqual({
+      toggledOnSameId: true,
+      toggledOnBig: true,
+      toggledOffSameId: true,
+      toggledOffBig: false,
+      wrongScopeError: "MEAL_NOT_FOUND",
+      finalIsBigMeal: false,
+      ingredients: [["Pommes de terre", "1 kg"]],
     })
   })
 

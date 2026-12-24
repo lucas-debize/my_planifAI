@@ -138,12 +138,14 @@ class Query {
   private payload: Row | Row[] | null = null
   private upsertOpts?: { onConflict?: string; ignoreDuplicates?: boolean }
   private spec = "*"
+  private hasSelect = false
   private mode: "many" | "single" | "maybe" = "many"
 
   constructor(private table: TableName) {}
 
   select(spec: string) {
     this.spec = spec
+    this.hasSelect = true
     return this
   }
 
@@ -274,14 +276,25 @@ class Query {
 
         if (this.op === "update") {
           const patch = (this.payload ?? {}) as Row
+          const updated: Row[] = []
           for (const row of table) {
             if (!matches(row, this.filters)) continue
             Object.assign(row, patch)
             if (this.table === "meals") {
               row.updated_at = new Date().toISOString()
             }
+            updated.push(row)
           }
-          return ok(null)
+          if (!this.hasSelect && this.mode === "many") return ok(null)
+          const projected = updated.map((row) =>
+            expand(store, this.table, row, this.spec)
+          )
+          if (this.mode === "single") {
+            if (projected.length !== 1) return fail("JSON_SINGLE")
+            return ok(projected[0])
+          }
+          if (this.mode === "maybe") return ok(projected[0] ?? null)
+          return ok(projected)
         }
 
         if (this.op === "delete") {
