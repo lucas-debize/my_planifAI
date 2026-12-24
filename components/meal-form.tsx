@@ -346,7 +346,7 @@ export function MealForm({
             htmlFor="meal-big-meal"
             className="cursor-pointer text-sm font-semibold text-ink"
           >
-            🍲 Gros repas
+            🍲 Gros plat
           </Label>
           <p className="text-xs text-muted-foreground">
             Met un reste au repas suivant

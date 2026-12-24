@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation"
 import {
   AlertCircle,
   Camera,
+  Check,
   CheckCircle2,
   CopyCheck,
   Download,
@@ -59,6 +60,7 @@ import {
   deleteMeal,
   deleteAllMealsAction,
   fillMissingRecipesBatchAction,
+  setMealBigMealAction,
 } from "@/lib/actions/meals"
 import {
   createReviewDraftItems,
@@ -71,10 +73,26 @@ import {
 } from "@/lib/domain/meals-export"
 import { actionErrorMessage } from "@/lib/errors"
 import { tapFeedback } from "@/hooks/use-press"
+import { cn } from "@/lib/utils"
 import {
   getMealsNeedingIngredients,
+  isLeftoverMealName,
   type MealWithIngredients,
 } from "@/lib/domain/meals"
+
+type BigMealOverride = { value: boolean; atServerValue: boolean }
+
+function resolveEffectiveBigMeal(
+  meal: MealWithIngredients,
+  overrides: Record<string, BigMealOverride>
+): boolean {
+  const override = overrides[meal.id]
+  const serverValue = Boolean(meal.isBigMeal)
+  if (override && serverValue === override.atServerValue) {
+    return override.value
+  }
+  return serverValue
+}
 
 export function IdeasBoard({
   meals,
@@ -91,6 +109,13 @@ export function IdeasBoard({
 }) {
   const router = useRouter()
   const [query, setQuery] = useState("")
+  const [onlyBigMeals, setOnlyBigMeals] = useState(false)
+  const [bigMealOverrides, setBigMealOverrides] = useState<
+    Record<string, BigMealOverride>
+  >({})
+  const [pendingBigMealIds, setPendingBigMealIds] = useState<Set<string>>(
+    () => new Set()
+  )
   const [importOpen, setImportOpen] = useState(false)
   const [magicOpen, setMagicOpen] = useState(false)
   const [duplicatesOpen, setDuplicatesOpen] = useState(false)
@@ -166,17 +191,83 @@ export function IdeasBoard({
     }
   }
 
+  function getEffectiveBigMeal(meal: MealWithIngredients): boolean {
+    return resolveEffectiveBigMeal(meal, bigMealOverrides)
+  }
+
+  async function handleToggleBigMeal(
+    meal: MealWithIngredients,
+    nextValue: boolean
+  ) {
+    if (pendingBigMealIds.has(meal.id)) return
+
+    tapFeedback()
+    const serverValue = Boolean(meal.isBigMeal)
+
+    setPendingBigMealIds((prev) => {
+      const next = new Set(prev)
+      next.add(meal.id)
+      return next
+    })
+    setBigMealOverrides((prev) => ({
+      ...prev,
+      [meal.id]: { value: nextValue, atServerValue: serverValue },
+    }))
+
+    try {
+      const saved = await setMealBigMealAction({
+        mealId: meal.id,
+        isBigMeal: nextValue,
+      })
+      setBigMealOverrides((prev) => ({
+        ...prev,
+        [meal.id]: { value: saved.isBigMeal, atServerValue: serverValue },
+      }))
+      router.refresh()
+    } catch (err) {
+      setBigMealOverrides((prev) => {
+        const next = { ...prev }
+        delete next[meal.id]
+        return next
+      })
+      toast.error(actionErrorMessage(err))
+    } finally {
+      setPendingBigMealIds((prev) => {
+        const next = new Set(prev)
+        next.delete(meal.id)
+        return next
+      })
+    }
+  }
+
+  const bigMealsCount = useMemo(
+    () =>
+      meals.filter(
+        (meal) =>
+          !isLeftoverMealName(meal.name) &&
+          resolveEffectiveBigMeal(meal, bigMealOverrides)
+      ).length,
+    [meals, bigMealOverrides]
+  )
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
     const list = [...meals].sort((a, b) => a.name.localeCompare(b.name, "fr"))
-    if (!q) return list
     return list.filter((meal) => {
+      if (
+        onlyBigMeals &&
+        (isLeftoverMealName(meal.name) ||
+          !resolveEffectiveBigMeal(meal, bigMealOverrides))
+      ) {
+        return false
+      }
+      if (!q) return true
       if (meal.name.toLowerCase().includes(q)) return true
       return meal.ingredients.some((ingredient) =>
         ingredient.name.toLowerCase().includes(q)
       )
     })
-  }, [meals, query])
+  }, [meals, query, onlyBigMeals, bigMealOverrides])
 
   const duplicateCount = useMemo(
     () => findCatalogDuplicatePairs(meals).length,
@@ -400,6 +491,32 @@ export function IdeasBoard({
           <span className="text-xs font-medium text-muted-foreground">
             {meals.length} plat{meals.length > 1 ? "s" : ""} au catalogue
           </span>
+          {meals.length > 0 ? (
+            <button
+              type="button"
+              aria-pressed={onlyBigMeals}
+              onClick={() => setOnlyBigMeals((v) => !v)}
+              className={cn(
+                "tap-press inline-flex min-h-8 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors",
+                onlyBigMeals
+                  ? "border-primary/40 bg-primary/12 font-semibold text-primary"
+                  : "border-line/80 bg-surface font-medium text-muted-foreground hover:border-line hover:text-ink"
+              )}
+            >
+              <span aria-hidden="true">🍲</span>
+              <span>Gros plats</span>
+              <span
+                className={cn(
+                  "inline-flex min-w-4 items-center justify-center rounded-full px-1 text-[11px] font-semibold tabular-nums",
+                  onlyBigMeals
+                    ? "bg-primary/15 text-primary"
+                    : "bg-muted text-muted-foreground"
+                )}
+              >
+                {bigMealsCount}
+              </span>
+            </button>
+          ) : null}
         </div>
 
         <div className="flex items-center gap-2">
@@ -504,29 +621,81 @@ export function IdeasBoard({
         </div>
       ) : filtered.length === 0 ? (
         <div className="mx-4 mt-6 flex flex-col items-center justify-center rounded-[1rem] border border-dashed border-border bg-surface/50 p-8 text-center md:mx-8">
-          <p className="font-fraunces text-lg text-ink">
-            Aucun plat ne correspond à «&nbsp;{query.trim()}&nbsp;»
-          </p>
-          <p className="mt-1 max-w-sm text-sm text-muted-foreground">
-            Vérifie l’orthographe ou ajoute une nouvelle idée dans ton carnet.
-          </p>
-          <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setQuery("")}
-            >
-              Effacer la recherche
-            </Button>
-            <Button asChild size="sm">
-              <Link
-                href={`/idees/nouvelle?nom=${encodeURIComponent(query.trim())}`}
-              >
-                Créer «&nbsp;{query.trim()}&nbsp;»
-              </Link>
-            </Button>
-          </div>
+          {onlyBigMeals && !query.trim() ? (
+            <>
+              <p className="font-fraunces text-lg text-ink">
+                Aucun gros plat pour le moment
+              </p>
+              <p className="mt-1 max-w-sm text-sm text-muted-foreground">
+                Active « 🍲 Gros plat » sur tes recettes familiales pour
+                planifier automatiquement un reste au repas suivant.
+              </p>
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setOnlyBigMeals(false)}
+                >
+                  Voir tous les plats
+                </Button>
+              </div>
+            </>
+          ) : onlyBigMeals && query.trim() ? (
+            <>
+              <p className="font-fraunces text-lg text-ink">
+                Aucun gros plat ne correspond à « {query.trim()} »
+              </p>
+              <p className="mt-1 max-w-sm text-sm text-muted-foreground">
+                Essaie avec tous les plats ou modifie ta recherche.
+              </p>
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setOnlyBigMeals(false)}
+                >
+                  Voir tous les plats
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setQuery("")}
+                >
+                  Effacer la recherche
+                </Button>
+              </div>
+            </>
+          ) : (
+            <>
+              <p className="font-fraunces text-lg text-ink">
+                Aucun plat ne correspond à «&nbsp;{query.trim()}&nbsp;»
+              </p>
+              <p className="mt-1 max-w-sm text-sm text-muted-foreground">
+                Vérifie l’orthographe ou ajoute une nouvelle idée dans ton
+                carnet.
+              </p>
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setQuery("")}
+                >
+                  Effacer la recherche
+                </Button>
+                <Button asChild size="sm">
+                  <Link
+                    href={`/idees/nouvelle?nom=${encodeURIComponent(query.trim())}`}
+                  >
+                    Créer «&nbsp;{query.trim()}&nbsp;»
+                  </Link>
+                </Button>
+              </div>
+            </>
+          )}
         </div>
       ) : (
         <ul className="mt-4 grid gap-3.5 px-4 pb-8 sm:grid-cols-2 lg:grid-cols-3 md:px-8">
@@ -535,6 +704,9 @@ export function IdeasBoard({
               <MealCardItem
                 meal={meal}
                 isFamilyMode={isFamilyMode}
+                isBigMeal={getEffectiveBigMeal(meal)}
+                isTogglingBigMeal={pendingBigMealIds.has(meal.id)}
+                onToggleBigMeal={handleToggleBigMeal}
                 onRequestDelete={setMealToDelete}
               />
             </li>
@@ -810,10 +982,16 @@ export function IdeasBoard({
 function MealCardItem({
   meal,
   isFamilyMode,
+  isBigMeal,
+  isTogglingBigMeal,
+  onToggleBigMeal,
   onRequestDelete,
 }: {
   meal: MealWithIngredients
   isFamilyMode: boolean
+  isBigMeal: boolean
+  isTogglingBigMeal: boolean
+  onToggleBigMeal: (meal: MealWithIngredients, nextValue: boolean) => void
   onRequestDelete: (meal: MealWithIngredients) => void
 }) {
   const [offsetX, setOffsetX] = useState(0)
@@ -821,6 +999,7 @@ function MealCardItem({
   const touchStartRef = useRef<{ x: number; y: number } | null>(null)
   const longPressTimerRef = useRef<number | undefined>(undefined)
   const didLongPressRef = useRef(false)
+  const isLeftover = isLeftoverMealName(meal.name)
 
   function handleTouchStart(e: React.TouchEvent) {
     const touch = e.touches[0]
@@ -869,7 +1048,7 @@ function MealCardItem({
   }
 
   return (
-    <div className="group relative overflow-hidden rounded-2xl">
+    <div className="group relative h-full overflow-hidden rounded-2xl">
       {/* Fond rouge de suppression révélé au glissement */}
       <div
         className="absolute inset-y-0 right-0 flex w-24 items-center justify-center rounded-r-2xl bg-destructive text-xs font-semibold text-white transition-opacity"
@@ -891,7 +1070,7 @@ function MealCardItem({
           transform: `translateX(${offsetX}px)`,
           transition: isSwiping ? "none" : "transform 200ms ease-out",
         }}
-        className="relative z-10 select-none rounded-2xl border border-line/70 bg-surface shadow-2xs transition-all hover:border-line hover:bg-surface/90 hover:shadow-xs"
+        className="relative z-10 flex h-full flex-col select-none rounded-2xl border border-line/70 bg-surface shadow-2xs transition-all hover:border-line hover:bg-surface/90 hover:shadow-xs"
       >
         <Link
           href={`/idees/${meal.id}`}
@@ -900,32 +1079,27 @@ function MealCardItem({
               e.preventDefault()
             }
           }}
-          className="tap-press flex min-h-0 flex-col justify-between p-3.5 sm:p-4"
+          className={cn(
+            "tap-press flex min-h-0 flex-1 flex-col justify-between p-3.5 sm:p-4",
+            !isLeftover && "pb-2.5 sm:pb-2.5"
+          )}
         >
           <div>
             <div className="flex items-start justify-between gap-2">
               <p className="line-clamp-2 break-words font-fraunces text-lg font-bold tracking-tight text-ink transition-colors group-hover:text-primary sm:text-xl">
                 {meal.name}
               </p>
-              <div className="flex shrink-0 items-center gap-1.5">
-                {meal.isBigMeal ? (
-                  <span className="inline-flex items-center gap-0.5 rounded-full border border-primary/25 bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">
-                    <span aria-hidden="true">🍲</span>
-                    <span>Gros</span>
+              {isFamilyMode ? (
+                meal.createdByName ? (
+                  <span className="shrink-0 rounded-full bg-muted/80 px-2 py-0.5 text-[10px] font-bold tracking-wider text-muted-foreground uppercase">
+                    {meal.createdByName}
                   </span>
-                ) : null}
-                {isFamilyMode ? (
-                  meal.createdByName ? (
-                    <span className="rounded-full bg-muted/80 px-2 py-0.5 text-[10px] font-bold tracking-wider text-muted-foreground uppercase">
-                      {meal.createdByName}
-                    </span>
-                  ) : meal.origin === "ai" ? (
-                    <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-bold tracking-wider text-primary uppercase">
-                      IA
-                    </span>
-                  ) : null
-                ) : null}
-              </div>
+                ) : meal.origin === "ai" ? (
+                  <span className="shrink-0 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-bold tracking-wider text-primary uppercase">
+                    IA
+                  </span>
+                ) : null
+              ) : null}
             </div>
             {meal.ingredients.length === 0 ? (
               <span className="mt-1.5 inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
@@ -939,6 +1113,51 @@ function MealCardItem({
             )}
           </div>
         </Link>
+
+        {!isLeftover ? (
+          <div
+            className="flex items-center justify-between gap-2 border-t border-line/50 px-3.5 py-2 sm:px-4"
+            onTouchStart={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              aria-pressed={isBigMeal}
+              aria-label={
+                isBigMeal
+                  ? `Retirer « ${meal.name} » des gros plats`
+                  : `Marquer « ${meal.name} » comme gros plat`
+              }
+              disabled={isTogglingBigMeal}
+              onClick={() => onToggleBigMeal(meal, !isBigMeal)}
+              className={cn(
+                "tap-press inline-flex min-h-9 items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition-colors",
+                isBigMeal
+                  ? "border-primary/40 bg-primary/12 text-primary shadow-2xs"
+                  : "border-line/80 bg-bg/50 text-muted-foreground hover:border-primary/30 hover:bg-primary/5 hover:text-ink"
+              )}
+            >
+              {isTogglingBigMeal ? (
+                <Loader2 className="size-3.5 shrink-0 animate-spin" />
+              ) : (
+                <span
+                  aria-hidden="true"
+                  className={isBigMeal ? "" : "opacity-65 grayscale"}
+                >
+                  🍲
+                </span>
+              )}
+              <span>Gros plat</span>
+              {isBigMeal ? (
+                <Check className="size-3.5 shrink-0" aria-hidden="true" />
+              ) : null}
+            </button>
+            {isBigMeal ? (
+              <span className="truncate text-[11px] font-medium text-muted-foreground">
+                + reste auto
+              </span>
+            ) : null}
+          </div>
+        ) : null}
       </div>
     </div>
   )
