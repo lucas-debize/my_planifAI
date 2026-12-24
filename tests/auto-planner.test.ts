@@ -1,8 +1,12 @@
 import { describe, it, expect } from "bun:test"
 import {
   analyzeMealProfile,
+  applyRerollToProposals,
+  formatLeftoverMealName,
   generateWeekPlanProposal,
+  getNextChronologicalSlot,
   rerollSlot,
+  type PlanProposal,
 } from "@/lib/ai/auto-planner"
 import type { WeekSlot } from "@/lib/domain/slots"
 import type { MealWithIngredients } from "@/lib/domain/meals"
@@ -264,6 +268,322 @@ describe("Auto-planner Magic Fill (Équilibrage & Planification locale)", () => 
       expect(rerolled).not.toBeNull()
       expect(rerolled!.origin).toBe("catalog")
       expect(["c-1", "c-2"]).toContain(rerolled!.id!)
+    })
+  })
+
+  describe("Gros plats (isBigMeal) et restes automatiques", () => {
+    it("calcule le créneau chronologique suivant et formate le nom du reste", () => {
+      expect(getNextChronologicalSlot("2026-10-05", "dejeuner")).toEqual({
+        date: "2026-10-05",
+        kind: "diner",
+      })
+      expect(getNextChronologicalSlot("2026-10-31", "diner")).toEqual({
+        date: "2026-11-01",
+        kind: "dejeuner",
+      })
+      expect(getNextChronologicalSlot("not-a-date", "dejeuner")).toBeNull()
+
+      expect(formatLeftoverMealName("  Lasagnes maison  ")).toBe("Reste : Lasagnes maison")
+      const longName = "A".repeat(90)
+      expect(formatLeftoverMealName(longName).length <= 80).toBe(true)
+      expect(formatLeftoverMealName(longName).startsWith("Reste : ")).toBe(true)
+    })
+
+    it("exclut les plats 'Reste' du carnet et planifie automatiquement le reste sur le créneau suivant", () => {
+      // Créneaux volontairement dans le désordre pour vérifier le tri chronologique
+      const slots: WeekSlot[] = [
+        { slot_date: "2026-10-06", slot_kind: "dejeuner", meal: null },
+        { slot_date: "2026-10-05", slot_kind: "diner", meal: null },
+        { slot_date: "2026-10-05", slot_kind: "dejeuner", meal: null },
+        { slot_date: "2026-10-06", slot_kind: "diner", meal: null },
+      ]
+      const catalog: MealWithIngredients[] = [
+        {
+          id: "big-1",
+          name: "Lasagnes bolognaise",
+          origin: "user",
+          isBigMeal: true,
+          ingredients: [{ id: "i-1", name: "Boeuf haché" }],
+        },
+        {
+          id: "leftover-1",
+          name: "Reste : Couscous",
+          origin: "ai",
+          ingredients: [],
+        },
+        {
+          id: "leftover-2",
+          name: "Restes de poulet",
+          origin: "user",
+          ingredients: [],
+        },
+      ]
+
+      const proposals = generateWeekPlanProposal({
+        slots,
+        catalogMeals: catalog,
+        options: { mode: "balanced" },
+      })
+
+      expect(proposals.length).toBe(4)
+      // Aucun plat "Reste" issu du carnet ne doit être tiré
+      expect(proposals.some((p) => p.meal.id === "leftover-1" || p.meal.id === "leftover-2")).toBe(false)
+
+      // Tri chronologique garanti
+      expect(proposals.map((p) => `${p.date}:${p.kind}`)).toEqual([
+        "2026-10-05:dejeuner",
+        "2026-10-05:diner",
+        "2026-10-06:dejeuner",
+        "2026-10-06:diner",
+      ])
+
+      const bigIndex = proposals.findIndex((p) => p.meal.id === "big-1")
+      expect(bigIndex).toBeGreaterThanOrEqual(0)
+      expect(bigIndex < 3).toBe(true)
+      const leftoverSlot = proposals[bigIndex + 1]
+      expect(leftoverSlot.meal.name).toBe("Reste : Lasagnes bolognaise")
+      expect(leftoverSlot.meal.ingredients).toEqual([])
+      expect(leftoverSlot.meal.isLeftover).toBe(true)
+      expect(leftoverSlot.meal.leftoverOf).toBe("Lasagnes bolognaise")
+      expect(leftoverSlot.meal.origin).toBe("ai")
+    })
+
+    it("enchaîne dîner gros plat -> déjeuner du lendemain en reste", () => {
+      const slots: WeekSlot[] = [
+        { slot_date: "2026-10-05", slot_kind: "dejeuner", meal: { id: "occ", name: "Déjà pris" } },
+        { slot_date: "2026-10-05", slot_kind: "diner", meal: null },
+        { slot_date: "2026-10-06", slot_kind: "dejeuner", meal: null },
+      ]
+      const catalog: MealWithIngredients[] = [
+        {
+          id: "big-pot",
+          name: "Pot-au-feu",
+          origin: "user",
+          isBigMeal: true,
+          ingredients: [{ id: "i-1", name: "Boeuf" }],
+        },
+      ]
+
+      const proposals = generateWeekPlanProposal({
+        slots,
+        catalogMeals: catalog,
+        options: { onlyCatalog: true },
+      })
+
+      expect(proposals.length).toBe(2)
+      expect(proposals[0].date).toBe("2026-10-05")
+      expect(proposals[0].kind).toBe("diner")
+      expect(proposals[0].meal.id).toBe("big-pot")
+      expect(proposals[0].meal.name).toBe("Pot-au-feu")
+      expect(proposals[0].meal.isBigMeal).toBe(true)
+
+      expect(proposals[1].date).toBe("2026-10-06")
+      expect(proposals[1].kind).toBe("dejeuner")
+      expect(proposals[1].meal.name).toBe("Reste : Pot-au-feu")
+      expect(proposals[1].meal.ingredients).toEqual([])
+      expect(proposals[1].meal.isLeftover).toBe(true)
+      expect(proposals[1].meal.leftoverOf).toBe("Pot-au-feu")
+    })
+
+    it("évite un gros plat avant un créneau occupé ou en fin de semaine, et ne crée jamais de reste hors semaine", () => {
+      const slots: WeekSlot[] = [
+        { slot_date: "2026-10-05", slot_kind: "dejeuner", meal: null },
+        { slot_date: "2026-10-05", slot_kind: "diner", meal: { id: "occ", name: "Restaurant" } },
+        { slot_date: "2026-10-11", slot_kind: "diner", meal: null },
+      ]
+      const catalog: MealWithIngredients[] = [
+        {
+          id: "big-1",
+          name: "Choucroute garnie",
+          origin: "user",
+          isBigMeal: true,
+          ingredients: [{ id: "i-1", name: "Chou" }],
+        },
+        {
+          id: "reg-1",
+          name: "Omelette nature",
+          origin: "user",
+          isBigMeal: false,
+          ingredients: [{ id: "i-2", name: "Oeufs" }],
+        },
+      ]
+
+      const proposals = generateWeekPlanProposal({
+        slots,
+        catalogMeals: catalog,
+        options: { onlyCatalog: true },
+      })
+
+      expect(proposals.length).toBe(2)
+      expect(proposals.every((p) => p.meal.id === "reg-1")).toBe(true)
+      expect(proposals.some((p) => p.meal.isLeftover)).toBe(false)
+
+      // Si seul un gros plat existe dans le carnet en mode onlyCatalog sur le dernier créneau,
+      // il peut être choisi en dernier recours mais ne planifie aucun reste hors semaine.
+      const fallbackOnlyBig = generateWeekPlanProposal({
+        slots: [{ slot_date: "2026-10-11", slot_kind: "diner", meal: null }],
+        catalogMeals: [catalog[0]],
+        options: { onlyCatalog: true },
+      })
+      expect(fallbackOnlyBig.length).toBe(1)
+      expect(fallbackOnlyBig[0].meal.id).toBe("big-1")
+    })
+
+    it("rerollSlot exclut les restes du carnet et respecte allowBigMeal: false", () => {
+      const catalog: MealWithIngredients[] = [
+        {
+          id: "big-1",
+          name: "Couscous royal",
+          origin: "user",
+          isBigMeal: true,
+          ingredients: [{ id: "i-1", name: "Semoule" }],
+        },
+        {
+          id: "reg-1",
+          name: "Salade verte",
+          origin: "user",
+          isBigMeal: false,
+          ingredients: [{ id: "i-2", name: "Salade" }],
+        },
+        {
+          id: "leftover-1",
+          name: "Reste : Gratin",
+          origin: "ai",
+          ingredients: [],
+        },
+      ]
+
+      for (let i = 0; i < 10; i++) {
+        const picked = rerollSlot({
+          slot: { date: "2026-10-11", kind: "diner" },
+          currentMealName: "Plat actuel",
+          proposals: [
+            {
+              date: "2026-10-11",
+              kind: "diner",
+              meal: {
+                name: "Plat actuel",
+                ingredients: [],
+                origin: "ai",
+                category: "vege",
+                isLight: true,
+              },
+            },
+          ],
+          catalogMeals: catalog,
+          options: { onlyCatalog: true },
+          allowBigMeal: false,
+        })
+        expect(picked?.id).toBe("reg-1")
+      }
+    })
+
+    it("applyRerollToProposals synchronise les restes lors du remplacement vers ou depuis un gros plat", () => {
+      const catalogWithBigOnly: MealWithIngredients[] = [
+        {
+          id: "big-new",
+          name: "Cassoulet toulousain",
+          origin: "user",
+          isBigMeal: true,
+          ingredients: [{ id: "i-1", name: "Haricots blancs" }],
+        },
+      ]
+
+      const initial: PlanProposal[] = [
+        {
+          date: "2026-10-05",
+          kind: "dejeuner",
+          meal: {
+            name: "Salade de tomates",
+            ingredients: ["Tomates"],
+            origin: "ai",
+            category: "vege",
+            isLight: true,
+          },
+        },
+        {
+          date: "2026-10-05",
+          kind: "diner",
+          meal: {
+            id: "big-old",
+            name: "Blanquette de veau",
+            ingredients: ["Veau"],
+            origin: "catalog",
+            category: "viande",
+            isLight: false,
+            isBigMeal: true,
+          },
+        },
+        {
+          date: "2026-10-06",
+          kind: "dejeuner",
+          meal: {
+            name: "Reste : Blanquette de veau",
+            ingredients: [],
+            origin: "ai",
+            category: "viande",
+            isLight: false,
+            isLeftover: true,
+            leftoverOf: "Blanquette de veau",
+          },
+        },
+      ]
+
+      // 1. Reroll du créneau 0 vers un gros plat -> créneau 1 devient Reste : Cassoulet
+      //    et le reste orphelin au créneau 2 (ex-reste de Blanquette) est remplacé par un plat normal !
+      const step1 = applyRerollToProposals({
+        index: 0,
+        proposals: initial,
+        catalogMeals: [
+          ...catalogWithBigOnly,
+          {
+            id: "reg-rescue",
+            name: "Omelette aux fines herbes",
+            origin: "user",
+            isBigMeal: false,
+            ingredients: [{ id: "i-2", name: "Oeufs" }],
+          },
+        ],
+        options: { onlyCatalog: true, stockOrCravings: "cassoulet" },
+      })
+
+      expect(step1).not.toBeNull()
+      // Tableau d'entrée non muté
+      expect(initial[0].meal.name).toBe("Salade de tomates")
+      expect(step1!.replacement.name).toBe("Cassoulet toulousain")
+      expect(step1!.proposals[0].meal.isBigMeal).toBe(true)
+      expect(step1!.proposals[1].meal.name).toBe("Reste : Cassoulet toulousain")
+      expect(step1!.proposals[1].meal.isLeftover).toBe(true)
+      expect(Boolean(step1!.proposals[2].meal.isLeftover)).toBe(false)
+      expect(step1!.proposals[2].meal.name).not.toBe("Reste : Blanquette de veau")
+
+      // 2. Reroll du gros plat au créneau 0 vers un plat normal -> le reste au créneau 1 est remplacé par un plat normal
+      const step2 = applyRerollToProposals({
+        index: 0,
+        proposals: step1!.proposals,
+        catalogMeals: [
+          {
+            id: "reg-a",
+            name: "Velouté de carottes",
+            origin: "user",
+            isBigMeal: false,
+            ingredients: [{ id: "i-3", name: "Carottes" }],
+          },
+          {
+            id: "reg-b",
+            name: "Tartines d'avocat",
+            origin: "user",
+            isBigMeal: false,
+            ingredients: [{ id: "i-4", name: "Avocat" }],
+          },
+        ],
+        options: { onlyCatalog: true },
+      })
+
+      expect(step2).not.toBeNull()
+      expect(Boolean(step2!.proposals[0].meal.isBigMeal)).toBe(false)
+      expect(Boolean(step2!.proposals[1].meal.isLeftover)).toBe(false)
+      expect(step2!.proposals[1].meal.name).not.toBe("Reste : Cassoulet toulousain")
     })
   })
 })

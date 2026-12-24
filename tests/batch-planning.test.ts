@@ -17,6 +17,8 @@ function runScenario(
     ingredientConflict?: "progress" | "stalled"
     messageOnlyConflict?: boolean
     legacyQuantity?: boolean
+    legacyBigMeal?: boolean
+    failBigMealConstraint?: boolean
   } = {}
 ): unknown {
   const directory = mkdtempSync(join(tmpdir(), "planifia-batch-"))
@@ -24,7 +26,7 @@ function runScenario(
   const script = `
     const { createDevClient } = await import(${source("../lib/dev/client.ts")})
     const { withStore } = await import(${source("../lib/dev/store.ts")})
-    const { createMeals, getMeal, listMeals } = await import(${source("../lib/domain/meals.ts")})
+    const { createMeals, getMeal, listMeals, listPersonalMeals, listMealsByIds, upsertMeal, copyMeal } = await import(${source("../lib/domain/meals.ts")})
     const { clearWeekSlots, setMultipleSlots, getWeekSlots } = await import(${source("../lib/domain/slots.ts")})
     const { listWeekIngredients } = await import(${source("../lib/domain/shopping.ts")})
     const { createClient } = await import(${sdkPath})
@@ -58,8 +60,18 @@ function runScenario(
       if (["meals", "ingredients", "plan_slots"].includes(table) && method === "GET") {
         const familyFilter = url.searchParams.get("family_id")
         const personalFilter = url.searchParams.get("user_id")
-        if (!(familyFilter?.startsWith("eq.") || (personalFilter?.startsWith("eq.") && familyFilter === "is.null"))) {
+        const idFilter = url.searchParams.get("id")
+        if (!(familyFilter?.startsWith("eq.") || (personalFilter?.startsWith("eq.") && familyFilter === "is.null") || (table === "meals" && idFilter?.startsWith("eq.")))) {
           return failure("SCOPE_REQUIRED", "Unscoped read refused")
+        }
+      }
+      if (table === "meals" && method === "GET") {
+        const sel = url.searchParams.get("select") ?? ""
+        if (faults.legacyBigMeal && sel.includes("is_big_meal")) {
+          return failure("42703", "column meals.is_big_meal does not exist")
+        }
+        if (faults.legacyQuantity && sel.includes("quantity")) {
+          return failure("42703", "column meal_ingredients.quantity does not exist")
         }
       }
       const prefer = new Headers(init?.headers).get("prefer") ?? ""
@@ -68,6 +80,12 @@ function runScenario(
         const payload = JSON.parse(init.body)
         const rows = Array.isArray(payload) ? payload : [payload]
         if (rows.length === 0) return failure("EMPTY_INSERT", "Empty insert refused")
+        if (table === "meals" && faults.legacyBigMeal && rows.some((row) => "is_big_meal" in row)) {
+          return failure("PGRST204", "Could not find the 'is_big_meal' column of 'meals' in the schema cache")
+        }
+        if (table === "meals" && faults.failBigMealConstraint && rows.some((row) => "is_big_meal" in row)) {
+          return failure("23514", "is_big_meal check constraint failed")
+        }
         if (table === "ingredients" && faults.ingredientConflict && !collisionHandled) {
           collisionHandled = true
           if (faults.ingredientConflict === "progress") {
@@ -97,6 +115,15 @@ function runScenario(
         query = prefer.includes("resolution=merge-duplicates")
           ? query.upsert(payload, { onConflict: url.searchParams.get("on_conflict") ?? "id" })
           : query.insert(payload)
+      } else if (method === "PATCH") {
+        const payload = JSON.parse(init.body)
+        if (table === "meals" && faults.legacyBigMeal && "is_big_meal" in payload) {
+          return failure("PGRST204", "Could not find the 'is_big_meal' column of 'meals' in the schema cache")
+        }
+        if (table === "meals" && faults.failBigMealConstraint && "is_big_meal" in payload) {
+          return failure("23514", "is_big_meal check constraint failed")
+        }
+        query = query.update(payload)
       } else if (method === "DELETE") {
         query = query.delete()
       } else if (method !== "GET") {
@@ -137,6 +164,7 @@ function runScenario(
       revalidateApp: async () => undefined,
     }))
     const { applyAutoPlanAction } = await import(${source("../lib/actions/auto-plan.ts")})
+    const { fillMissingRecipesBatchAction } = await import(${source("../lib/actions/meals.ts")})
     const assigned = async (scope, start) => (await getWeekSlots(client, scope, start))
       .filter((slot) => slot.meal)
       .map((slot) => [slot.slot_date, slot.slot_kind, slot.meal.name])
@@ -415,5 +443,171 @@ describe("Application groupée du planning", () => {
         week2Count: week2Slots.filter((s) => s.meal !== null).length,
       }
     `)).toEqual({ deleted: 2, week1Count: 0, week2Count: 1 })
+  })
+
+  it("réutilise un reste existant sans ingrédient dans le même espace sans dupliquer ni fuiter entre espaces", () => {
+    expect(runScenario(`
+      const [existingLeftover] = await createMeals(client, personal, [
+        { name: "Reste : Lasagnes", ingredientNames: [], origin: "ai" },
+      ])
+      const [leftoverWithIng] = await createMeals(client, personal, [
+        { name: "Reste : Pot-au-feu", ingredientNames: ["Carotte"], origin: "user" },
+      ])
+      await createMeals(client, family, [
+        { name: "Reste : Couscous", ingredientNames: [], origin: "ai" },
+      ])
+
+      const res = await applyAutoPlanAction([
+        { date: "2026-10-31", kind: "diner", meal: { name: "  reste : lasagnes ", ingredients: [], origin: "ai" } },
+        { date: "2026-11-01", kind: "dejeuner", meal: { name: "Reste : Pot-au-feu", ingredients: [], origin: "ai" } },
+        { date: "2026-11-01", kind: "diner", meal: { name: "Reste : Couscous", ingredients: [], origin: "ai" } },
+      ])
+      const personalMeals = await listMeals(client, personal)
+      return {
+        reusedLasagnes: res.slots[0].meal.id === existingLeftover.id,
+        didNotReuseWithIng: res.slots[1].meal.id !== leftoverWithIng.id,
+        personalMealCount: personalMeals.length,
+        slots: await assigned(personal, "2026-10-26"),
+      }
+    `, { sdk: true })).toEqual({
+      reusedLasagnes: true,
+      didNotReuseWithIng: true,
+      personalMealCount: 4,
+      slots: [
+        ["2026-10-31", "diner", "Reste : Lasagnes"],
+        ["2026-11-01", "dejeuner", "Reste : Pot-au-feu"],
+        ["2026-11-01", "diner", "Reste : Couscous"],
+      ],
+    })
+  })
+
+  it("gère gracieusement l'absence de la colonne is_big_meal sans masquer une erreur 23514", () => {
+    expect(runScenario(`
+      const [created] = await createMeals(client, personal, [
+        { name: "Cassoulet", ingredientNames: [{ name: "Haricots", quantity: "400g" }], isBigMeal: true },
+      ])
+      const upserted = await upsertMeal(client, personal, {
+        name: "Lasagnes",
+        ingredientNames: [{ name: "Pâtes", quantity: "300g" }],
+        isBigMeal: true,
+      })
+      const updated = await upsertMeal(client, personal, {
+        id: upserted.id,
+        name: "Lasagnes maison",
+        ingredientNames: [{ name: "Pâtes", quantity: "350g" }],
+        isBigMeal: false,
+      })
+      const all = await listMeals(client, personal)
+      const personalOnly = await listPersonalMeals(client, userId)
+      const byIds = await listMealsByIds(client, personal, [created.id, upserted.id])
+      const fetched = await getMeal(client, personal, created.id)
+      const copied = await copyMeal(client, created.id, family, "Alice")
+      return {
+        count: all.length,
+        personalCount: personalOnly.length,
+        byIdsCount: byIds.length,
+        quantityKept: fetched.ingredients[0].quantity,
+        updatedName: updated.name,
+        copiedName: copied.name,
+      }
+    `, { sdk: true, legacyBigMeal: true })).toEqual({
+      count: 2,
+      personalCount: 2,
+      byIdsCount: 2,
+      quantityKept: "400g",
+      updatedName: "Lasagnes maison",
+      copiedName: "Cassoulet",
+    })
+
+    expect(runScenario(`
+      let createRejected = false
+      let upsertRejected = false
+      try {
+        await createMeals(client, personal, [{ name: "Test", ingredientNames: [], isBigMeal: true }])
+      } catch { createRejected = true }
+      try {
+        await upsertMeal(client, personal, { name: "Test 2", ingredientNames: [], isBigMeal: true })
+      } catch { upsertRejected = true }
+      return { createRejected, upsertRejected }
+    `, { sdk: true, failBigMealConstraint: true })).toEqual({
+      createRejected: true,
+      upsertRejected: true,
+    })
+  })
+
+  it("distingue isBigMeal dans la déduplication de createMeals", () => {
+    expect(runScenario(`
+      const [a, b, c] = await createMeals(client, personal, [
+        { name: "Lasagnes", ingredientNames: ["Boeuf"], isBigMeal: true },
+        { name: "Lasagnes", ingredientNames: ["Boeuf"], isBigMeal: false },
+        { name: " lasagnes ", ingredientNames: ["boeuf"], isBigMeal: true },
+      ])
+      return {
+        distinctFlag: a.id !== b.id,
+        dedupSameFlag: a.id === c.id,
+        isBigA: (await getMeal(client, personal, a.id)).isBigMeal,
+        isBigB: (await getMeal(client, personal, b.id)).isBigMeal,
+      }
+    `)).toEqual({
+      distinctFlag: true,
+      dedupSameFlag: true,
+      isBigA: true,
+      isBigB: false,
+    })
+  })
+
+  it("fillMissingRecipesBatchAction complète uniquement les plats sans ingrédients hors restes et préserve isBigMeal", () => {
+    expect(runScenario(`
+      const [lasagnes, alreadyFilled, leftover, mystery] = await createMeals(client, personal, [
+        { name: "Pâtes bolognaise", ingredientNames: [], isBigMeal: true },
+        { name: "Salade verte", ingredientNames: ["Laitue"], isBigMeal: false },
+        { name: "Reste : Pâtes bolognaise", ingredientNames: [], isBigMeal: false },
+        { name: "Plat mystère inconnu", ingredientNames: [], isBigMeal: false },
+      ])
+      const prevEnv = {
+        CF_TOKEN: process.env.CLOUDFLARE_API_TOKEN,
+        CF_ACC: process.env.CLOUDFLARE_ACCOUNT_ID,
+        GEMINI: process.env.GEMINI_API_KEY,
+        GLM: process.env.GLM_API_KEY,
+        ZHIPU: process.env.ZHIPU_API_KEY,
+        ZAI: process.env.ZAI_API_KEY,
+        OPENAI: process.env.OPENAI_API_KEY,
+      }
+      delete process.env.CLOUDFLARE_API_TOKEN
+      delete process.env.CLOUDFLARE_ACCOUNT_ID
+      delete process.env.GEMINI_API_KEY
+      delete process.env.GLM_API_KEY
+      delete process.env.ZHIPU_API_KEY
+      delete process.env.ZAI_API_KEY
+      delete process.env.OPENAI_API_KEY
+      const res = await fillMissingRecipesBatchAction([
+        lasagnes.id,
+        lasagnes.id,
+        alreadyFilled.id,
+        leftover.id,
+        mystery.id,
+      ])
+      const updatedLasagnes = await getMeal(client, personal, lasagnes.id)
+      const untouchedLeftover = await getMeal(client, personal, leftover.id)
+      const untouchedSalade = await getMeal(client, personal, alreadyFilled.id)
+      void prevEnv
+      return {
+        updatedCount: res.updatedCount,
+        skippedNames: res.skippedNames,
+        provider: res.provider,
+        lasagnesHasIng: updatedLasagnes.ingredients.length > 0,
+        lasagnesStillBig: updatedLasagnes.isBigMeal,
+        leftoverIngCount: untouchedLeftover.ingredients.length,
+        saladeIngCount: untouchedSalade.ingredients.length,
+      }
+    `)).toEqual({
+      updatedCount: 1,
+      skippedNames: ["Plat mystère inconnu"],
+      provider: "fallback",
+      lasagnesHasIng: true,
+      lasagnesStillBig: true,
+      leftoverIngCount: 0,
+      saladeIngCount: 1,
+    })
   })
 })

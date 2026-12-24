@@ -15,6 +15,7 @@ export type Database = {
           user_id: string
           name: string
           origin: "user" | "ai"
+          is_big_meal: boolean
           family_id: string | null
           created_by_user_id: string | null
           created_at: string
@@ -25,6 +26,7 @@ export type Database = {
           user_id: string
           name: string
           origin?: "user" | "ai"
+          is_big_meal?: boolean
           family_id?: string | null
           created_by_user_id?: string | null
           created_at?: string
@@ -35,6 +37,7 @@ export type Database = {
           user_id?: string
           name?: string
           origin?: "user" | "ai"
+          is_big_meal?: boolean
           family_id?: string | null
           created_by_user_id?: string | null
           created_at?: string

@@ -16,6 +16,7 @@ export type ExportedMealIngredient = {
 export type ExportedMeal = {
   name: string
   origin: MealOrigin
+  isBigMeal?: boolean
   ingredients: ExportedMealIngredient[]
 }
 
@@ -62,6 +63,7 @@ export function buildMealsExportPayload(
   const exportedMeals: ExportedMeal[] = sorted.map((meal) => ({
     name: meal.name,
     origin: meal.origin,
+    ...(meal.isBigMeal ? { isBigMeal: true } : {}),
     ingredients: meal.ingredients.map((ingredient) => ({
       name: ingredient.name,
       quantity: ingredient.quantity ?? null,
@@ -232,6 +234,7 @@ export function parseMealsImportJson(rawJson: string): ReviewRecipeInput[] {
       recipeSource: detailedIngredients.length > 0 ? "extracted" : "none",
       occurrences: 1,
       origin,
+      ...(entry.isBigMeal === true ? { isBigMeal: true } : {}),
     })
   }
 

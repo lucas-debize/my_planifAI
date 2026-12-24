@@ -26,6 +26,7 @@ export type ReviewDraftItem = {
   occurrences: number
   mergedFrom?: ReviewDraftItem[]
   origin?: MealOrigin
+  isBigMeal?: boolean
 }
 
 export type ReviewRecipeInput = {
@@ -37,6 +38,7 @@ export type ReviewRecipeInput = {
   sourceGroupLabel?: string
   occurrences?: number
   origin?: MealOrigin
+  isBigMeal?: boolean
 }
 
 export type IntraScanDecision = "keep_first" | "replace_with_second" | "keep_both"
@@ -66,11 +68,13 @@ export type ImportCommitPlan = {
     name: string
     ingredientNames: { name: string; quantity?: string | null }[]
     origin?: MealOrigin
+    isBigMeal?: boolean
   }[]
   toUpdate: {
     id: string
     name: string
     ingredientNames: { name: string; quantity?: string | null }[]
+    isBigMeal?: boolean
   }[]
   skippedCount: number
 }
@@ -122,6 +126,9 @@ export function createReviewDraftItems(
     }
     if (meal.origin !== undefined) {
       item.origin = meal.origin
+    }
+    if (meal.isBigMeal === true) {
+      item.isBigMeal = true
     }
     return item
   })
@@ -398,6 +405,10 @@ export function reuniteReviewItems(
       : "ai"
   }
 
+  if (selected.some((item) => item.isBigMeal === true)) {
+    mergedItem.isBigMeal = true
+  }
+
   const nextItems: ReviewDraftItem[] = []
   for (let i = 0; i < items.length; i++) {
     if (i === earliestIndex) {
@@ -475,6 +486,7 @@ export function buildImportCommitPlan(
     }))
 
     const originField = item.origin ? { origin: item.origin } : {}
+    const bigMealField = item.isBigMeal ? { isBigMeal: true } : {}
     const catalogConflict = catalogConflictsByItemId.get(item.id)
     if (catalogConflict) {
       const decision = decisions[catalogConflict.key]
@@ -485,12 +497,14 @@ export function buildImportCommitPlan(
           id: catalogConflict.existingMeal.id,
           name: catalogConflict.existingMeal.name,
           ingredientNames,
+          ...bigMealField,
         })
       } else {
         toCreate.push({
           name: trimmedTitle,
           ingredientNames,
           ...originField,
+          ...bigMealField,
         })
       }
     } else {
@@ -498,6 +512,7 @@ export function buildImportCommitPlan(
         name: trimmedTitle,
         ingredientNames,
         ...originField,
+        ...bigMealField,
       })
     }
   }

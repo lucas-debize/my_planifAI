@@ -799,3 +799,8 @@ create policy meal_ingredients_delete on public.meal_ingredients
       )
     )
   );
+
+-- ==============================================================================
+-- 10. Drapeau gros plat / restes automatiques (006)
+-- ==============================================================================
+alter table public.meals add column if not exists is_big_meal boolean not null default false;

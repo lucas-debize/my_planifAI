@@ -259,6 +259,7 @@ class Query {
               next.created_at = stamp
               next.updated_at = stamp
               next.origin = next.origin ?? "user"
+              next.is_big_meal = next.is_big_meal ?? false
             }
             table.push(next)
             inserted.push(next)

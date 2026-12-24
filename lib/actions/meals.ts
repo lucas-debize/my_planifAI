@@ -5,6 +5,7 @@ import {
   deleteAllMeals as deleteAllMealsDomain,
   deleteMeal as deleteMealDomain,
   getMeal as getMealDomain,
+  getMealsNeedingIngredients,
   listMeals as listMealsDomain,
   listMealsByIds as listMealsByIdsDomain,
   listPersonalMeals as listPersonalMealsDomain,
@@ -16,7 +17,8 @@ import {
   type MealWithIngredients,
   type UpsertMealIngredientInput,
 } from "@/lib/domain/meals"
-import { displayName } from "@/lib/ingredients"
+import { displayName, normalizeName } from "@/lib/ingredients"
+import { generateBasicRecipesWithFallback } from "@/lib/ai/recipe-generator"
 import { requireScopedContext, revalidateApp } from "@/lib/actions/session"
 import { getCurrentIdentity } from "@/lib/accounts/identity"
 import { getMyFamily } from "@/lib/domain/families"
@@ -61,6 +63,7 @@ export async function upsertMeal(input: {
   id?: string
   name: string
   ingredientNames: UpsertMealIngredientInput[]
+  isBigMeal?: boolean
 }): Promise<MealWithIngredients> {
   const { supabase, authUid, scope } = await requireScopedContext()
   const meal = await upsertMealDomain(supabase, toMealScope(scope, authUid), {
@@ -72,7 +75,11 @@ export async function upsertMeal(input: {
 }
 
 export async function batchCreateMealsAction(
-  meals: { name: string; ingredientNames: UpsertMealIngredientInput[] }[]
+  meals: {
+    name: string
+    ingredientNames: UpsertMealIngredientInput[]
+    isBigMeal?: boolean
+  }[]
 ): Promise<MealWithIngredients[]> {
   if (meals.length === 0) return []
   const { supabase, authUid, scope } = await requireScopedContext()
@@ -84,6 +91,7 @@ export async function batchCreateMealsAction(
       name: item.name,
       ingredientNames: item.ingredientNames,
       origin: "ai",
+      isBigMeal: item.isBigMeal,
     })
     createdMeals.push(meal)
   }
@@ -97,11 +105,13 @@ export async function commitReviewedIdeasAction(input: {
     name: string
     ingredientNames: UpsertMealIngredientInput[]
     origin?: MealOrigin
+    isBigMeal?: boolean
   }[]
   toUpdate: {
     id: string
     name: string
     ingredientNames: UpsertMealIngredientInput[]
+    isBigMeal?: boolean
   }[]
 }): Promise<{
   createdCount: number
@@ -134,6 +144,7 @@ export async function commitReviewedIdeasAction(input: {
       id: item.id,
       name: item.name,
       ingredientNames: item.ingredientNames,
+      ...(item.isBigMeal !== undefined ? { isBigMeal: item.isBigMeal } : {}),
     })
     meals.push(updated)
   }
@@ -146,6 +157,7 @@ export async function commitReviewedIdeasAction(input: {
         name: item.name,
         ingredientNames: item.ingredientNames,
         origin: item.origin ?? "ai",
+        isBigMeal: item.isBigMeal,
       })),
       { allowDuplicates: true }
     )
@@ -162,6 +174,87 @@ export async function commitReviewedIdeasAction(input: {
     createdCount: input.toCreate.length,
     updatedCount: input.toUpdate.length,
     meals,
+  }
+}
+
+export async function fillMissingRecipesBatchAction(
+  mealIds: string[]
+): Promise<{
+  updatedCount: number
+  skippedNames: string[]
+  provider: "cloudflare" | "gemini" | "glm" | "openai" | "fallback"
+  fallbackReason?: string
+}> {
+  const { supabase, authUid, scope } = await requireScopedContext()
+  const mealScope = toMealScope(scope, authUid)
+
+  const uniqueIds: string[] = []
+  const seenIds = new Set<string>()
+  for (const rawId of mealIds) {
+    const id = typeof rawId === "string" ? rawId.trim() : ""
+    if (!id || seenIds.has(id)) continue
+    seenIds.add(id)
+    uniqueIds.push(id)
+    if (uniqueIds.length >= 40) break
+  }
+
+  if (uniqueIds.length === 0) {
+    return { updatedCount: 0, skippedNames: [], provider: "fallback" }
+  }
+
+  const loaded = await listMealsByIdsDomain(supabase, mealScope, uniqueIds)
+  const targets = getMealsNeedingIngredients(loaded)
+  if (targets.length === 0) {
+    return { updatedCount: 0, skippedNames: [], provider: "fallback" }
+  }
+
+  const generated = await generateBasicRecipesWithFallback(
+    targets.map((meal) => meal.name)
+  )
+
+  const byNormalizedDish = new Map(
+    Object.entries(generated.recipes).map(([dish, recipe]) => [
+      normalizeName(dish),
+      recipe,
+    ])
+  )
+
+  let updatedCount = 0
+  const skippedNames: string[] = []
+
+  for (const meal of targets) {
+    const recipe =
+      generated.recipes[meal.name] ??
+      generated.recipes[meal.name.trim()] ??
+      byNormalizedDish.get(normalizeName(meal.name))
+
+    if (recipe && recipe.ingredients.length > 0) {
+      await upsertMealDomain(supabase, mealScope, {
+        id: meal.id,
+        name: meal.name,
+        ingredientNames: recipe.ingredients.map((ing) => ({
+          name: ing.name,
+          quantity: ing.quantity ?? null,
+        })),
+        isBigMeal: meal.isBigMeal,
+      })
+      updatedCount += 1
+    } else {
+      skippedNames.push(meal.name)
+    }
+  }
+
+  if (updatedCount > 0) {
+    revalidateApp()
+  }
+
+  return {
+    updatedCount,
+    skippedNames,
+    provider: generated.provider,
+    ...(generated.fallbackReason
+      ? { fallbackReason: generated.fallbackReason }
+      : {}),
   }
 }
 

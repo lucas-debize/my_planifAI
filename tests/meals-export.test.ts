@@ -5,6 +5,13 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { extractMealsFromText } from "@/lib/ai/recipe-extractor"
 import {
+  buildImportCommitPlan,
+  createReviewDraftItems,
+  detectImportConflicts,
+  reuniteReviewItems,
+  type ImportDecisions,
+} from "@/lib/domain/import-review"
+import {
   buildExportFilename,
   buildMealsExportPayload,
   MAX_IMPORT_FILE_BYTES,
@@ -414,5 +421,78 @@ describe("Export / Import des idées de repas", () => {
     } finally {
       rmSync(directory, { recursive: true, force: true })
     }
+  })
+
+  it("exporte, importe et propage isBigMeal dans la revue d'import uniquement quand true", () => {
+    const mealsWithFlag: MealWithIngredients[] = [
+      {
+        id: "m-big",
+        name: "Lasagnes familiales",
+        origin: "user",
+        isBigMeal: true,
+        ingredients: [{ id: "i-1", name: "Boeuf", quantity: "500g" }],
+      },
+      {
+        id: "m-normal",
+        name: "Salade niçoise",
+        origin: "user",
+        isBigMeal: false,
+        ingredients: [{ id: "i-2", name: "Thon", quantity: "1 boîte" }],
+      },
+    ]
+
+    const payload = buildMealsExportPayload(mealsWithFlag, {
+      scope: "personal",
+      exportedAt: fixedDate,
+    })
+    expect(payload.meals[0].isBigMeal).toBe(true)
+    expect("isBigMeal" in payload.meals[1]).toBe(false)
+
+    const json = serializeMealsToJson(mealsWithFlag, {
+      scope: "personal",
+      exportedAt: fixedDate,
+    })
+    const parsed = parseMealsImportJson(json)
+    expect(parsed[0].isBigMeal).toBe(true)
+    expect("isBigMeal" in parsed[1]).toBe(false)
+
+    const drafts = createReviewDraftItems(parsed)
+    expect(drafts[0].isBigMeal).toBe(true)
+    expect("isBigMeal" in drafts[1]).toBe(false)
+
+    // Réunir un plat bigMeal avec un plat normal conserve isBigMeal: true
+    const { items: merged } = reuniteReviewItems(drafts, ["draft-0", "draft-1"])
+    expect(merged[0].isBigMeal).toBe(true)
+
+    // Plan de commit : propage isBigMeal sur toCreate et toUpdate uniquement si true
+    const existing: MealWithIngredients[] = [
+      {
+        id: "cat-1",
+        name: "Lasagnes familiales",
+        origin: "user",
+        ingredients: [],
+      },
+    ]
+    const decisions: ImportDecisions = {
+      "catalog:draft-0:cat-1": "replace_existing",
+    }
+    const conflicts = detectImportConflicts(drafts, existing, decisions)
+    const plan = buildImportCommitPlan(drafts, conflicts, decisions)
+    expect(plan.toUpdate).toEqual([
+      {
+        id: "cat-1",
+        name: "Lasagnes familiales",
+        ingredientNames: [{ name: "Boeuf", quantity: "500g" }],
+        isBigMeal: true,
+      },
+    ])
+    expect(plan.toCreate).toEqual([
+      {
+        name: "Salade niçoise",
+        ingredientNames: [{ name: "Thon", quantity: "1 boîte" }],
+        origin: "user",
+      },
+    ])
+    expect("isBigMeal" in plan.toCreate[0]).toBe(false)
   })
 })

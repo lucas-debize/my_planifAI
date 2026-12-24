@@ -17,6 +17,7 @@ export type MealWithIngredients = {
   id: string
   name: string
   origin: MealOrigin
+  isBigMeal?: boolean
   ingredients: MealIngredientItem[]
   familyId?: string | null
   createdByUserId?: string | null
@@ -31,6 +32,19 @@ export type NewMealInput = {
   name: string
   ingredientNames: UpsertMealIngredientInput[]
   origin?: MealOrigin
+  isBigMeal?: boolean
+}
+
+export function isLeftoverMealName(name: string): boolean {
+  return /^restes?\b/i.test(name.trim())
+}
+
+export function getMealsNeedingIngredients(
+  meals: readonly MealWithIngredients[]
+): MealWithIngredients[] {
+  return meals.filter(
+    (meal) => meal.ingredients.length === 0 && !isLeftoverMealName(meal.name)
+  )
 }
 
 export type MealRef = { id: string; name: string }
@@ -60,15 +74,34 @@ function asOne<T>(value: T | T[] | null | undefined): T | null {
   return Array.isArray(value) ? (value[0] ?? null) : value
 }
 
+type RawMealRow = {
+  id: string
+  name: string
+  origin: string
+  is_big_meal?: boolean | null
+  family_id?: string | null
+  created_by_user_id?: string | null
+  meal_ingredients?: MealIngredientRow[] | null
+}
+
+function isMissingColumnError(
+  error: { code?: string | null; message?: string | null } | null | undefined,
+  columnPattern: RegExp
+): boolean {
+  if (!error) return false
+  const message = error.message ?? ""
+  if (!columnPattern.test(message)) return false
+  const code = error.code?.trim()
+  if (code) {
+    return code === "42703" || code === "PGRST204"
+  }
+  return /does not exist|could not find|schema cache|unknown column|n['’]existe pas/i.test(
+    message
+  )
+}
+
 function mapMeal(
-  row: {
-    id: string
-    name: string
-    origin: string
-    family_id?: string | null
-    created_by_user_id?: string | null
-    meal_ingredients?: MealIngredientRow[] | null
-  },
+  row: RawMealRow,
   memberNamesById?: Map<string, string>
 ): MealWithIngredients {
   const origin: MealOrigin = row.origin === "ai" ? "ai" : "user"
@@ -87,6 +120,7 @@ function mapMeal(
     id: row.id,
     name: row.name,
     origin,
+    isBigMeal: Boolean(row.is_big_meal),
     ingredients,
     familyId: row.family_id ?? null,
     createdByUserId: row.created_by_user_id ?? null,
@@ -100,11 +134,44 @@ const MEAL_SELECT = `
   id,
   name,
   origin,
+  is_big_meal,
   family_id,
   created_by_user_id,
   meal_ingredients (
     position,
     quantity,
+    ingredient:ingredients (
+      id,
+      name
+    )
+  )
+`
+
+const MEAL_SELECT_NO_BIG_MEAL = `
+  id,
+  name,
+  origin,
+  family_id,
+  created_by_user_id,
+  meal_ingredients (
+    position,
+    quantity,
+    ingredient:ingredients (
+      id,
+      name
+    )
+  )
+`
+
+const MEAL_SELECT_NO_QUANTITY = `
+  id,
+  name,
+  origin,
+  is_big_meal,
+  family_id,
+  created_by_user_id,
+  meal_ingredients (
+    position,
     ingredient:ingredients (
       id,
       name
@@ -126,6 +193,39 @@ const MEAL_SELECT_LEGACY = `
     )
   )
 `
+
+async function runMealSelectWithFallback<T>(
+  run: (selectSpec: string) => PromiseLike<{
+    data: T | null
+    error: { code?: string | null; message: string } | null
+  }>
+): Promise<{
+  data: T | null
+  error: { code?: string | null; message: string } | null
+}> {
+  let res = await run(MEAL_SELECT)
+  if (!res.error) return res
+
+  if (isMissingColumnError(res.error, /is_big_meal/i)) {
+    res = await run(MEAL_SELECT_NO_BIG_MEAL)
+    if (!res.error) return res
+    if (isMissingColumnError(res.error, /quantity/i)) {
+      return await run(MEAL_SELECT_LEGACY)
+    }
+    return res
+  }
+
+  if (isMissingColumnError(res.error, /quantity/i)) {
+    res = await run(MEAL_SELECT_NO_QUANTITY)
+    if (!res.error) return res
+    if (isMissingColumnError(res.error, /is_big_meal/i)) {
+      return await run(MEAL_SELECT_LEGACY)
+    }
+    return res
+  }
+
+  return res
+}
 
 export function resolveMealCopyName(
   originalName: string,
@@ -173,19 +273,30 @@ export async function listMeals(
   supabase: Client,
   scope: MealScope
 ): Promise<MealWithIngredients[]> {
-  let query = supabase.from("meals").select(MEAL_SELECT)
-
   let memberNamesById: Map<string, string> | undefined
-  let data: Awaited<typeof query>["data"] = null
-  let error: Awaited<typeof query>["error"] = null
+  let data: RawMealRow[] | null = null
+  let error: { code?: string | null; message: string } | null = null
+
+  const runMealsQuery = (selectSpec: string) => {
+    let query = supabase.from("meals").select(selectSpec)
+    if (scope.type === "family") {
+      query = query.eq("family_id", scope.familyId)
+    } else {
+      query = query.eq("user_id", scope.userId).is("family_id", null)
+    }
+    return query.then((res) => ({
+      data: res.data as unknown as RawMealRow[] | null,
+      error: res.error,
+    }))
+  }
+
   if (scope.type === "family") {
-    query = query.eq("family_id", scope.familyId)
     const [membersRes, mealsRes] = await Promise.all([
       supabase
         .from("family_members")
         .select("user_id, display_name")
         .eq("family_id", scope.familyId),
-      query,
+      runMealSelectWithFallback(runMealsQuery),
     ])
     memberNamesById = new Map<string, string>(
       (membersRes.data ?? []).map((m) => [m.user_id, m.display_name || "Membre"])
@@ -193,22 +304,11 @@ export async function listMeals(
     data = mealsRes.data
     error = mealsRes.error
   } else {
-    query = query.eq("user_id", scope.userId).is("family_id", null)
-    const mealsRes = await query
+    const mealsRes = await runMealSelectWithFallback(runMealsQuery)
     data = mealsRes.data
     error = mealsRes.error
   }
-  if (error && /quantity/i.test(error.message)) {
-    let legacyQuery = supabase.from("meals").select(MEAL_SELECT_LEGACY)
-    if (scope.type === "family") {
-      legacyQuery = legacyQuery.eq("family_id", scope.familyId)
-    } else {
-      legacyQuery = legacyQuery.eq("user_id", scope.userId).is("family_id", null)
-    }
-    const res = await legacyQuery
-    data = res.data as unknown as typeof data
-    error = res.error
-  }
+
   if (error) throw new Error(error.message)
 
   return (data ?? [])
@@ -220,21 +320,17 @@ export async function listPersonalMeals(
   supabase: Client,
   userId: string
 ): Promise<MealWithIngredients[]> {
-  let { data, error } = await supabase
-    .from("meals")
-    .select(MEAL_SELECT)
-    .eq("user_id", userId)
-    .is("family_id", null)
-
-  if (error && /quantity/i.test(error.message)) {
-    const res = await supabase
+  const { data, error } = await runMealSelectWithFallback((selectSpec) =>
+    supabase
       .from("meals")
-      .select(MEAL_SELECT_LEGACY)
+      .select(selectSpec)
       .eq("user_id", userId)
       .is("family_id", null)
-    data = res.data as unknown as typeof data
-    error = res.error
-  }
+      .then((res) => ({
+        data: res.data as unknown as RawMealRow[] | null,
+        error: res.error,
+      }))
+  )
 
   if (error) throw new Error(error.message)
 
@@ -268,36 +364,21 @@ export async function listMealsByIds(
 
   for (let offset = 0; offset < uniqueIds.length; offset += CHUNK_SIZE) {
     const chunk = uniqueIds.slice(offset, offset + CHUNK_SIZE)
-    let query = supabase.from("meals").select(MEAL_SELECT).in("id", chunk)
-    if (scope.type === "family") {
-      query = query.eq("family_id", scope.familyId)
-    } else {
-      query = query.eq("user_id", scope.userId).is("family_id", null)
-    }
-
-    const res = await query
-    let rows: Parameters<typeof mapMeal>[0][] = res.data ?? []
-    let error = res.error
-
-    if (error && /quantity/i.test(error.message)) {
-      let legacyQuery = supabase
-        .from("meals")
-        .select(MEAL_SELECT_LEGACY)
-        .in("id", chunk)
+    const { data, error } = await runMealSelectWithFallback((selectSpec) => {
+      let query = supabase.from("meals").select(selectSpec).in("id", chunk)
       if (scope.type === "family") {
-        legacyQuery = legacyQuery.eq("family_id", scope.familyId)
+        query = query.eq("family_id", scope.familyId)
       } else {
-        legacyQuery = legacyQuery
-          .eq("user_id", scope.userId)
-          .is("family_id", null)
+        query = query.eq("user_id", scope.userId).is("family_id", null)
       }
-      const legacyRes = await legacyQuery
-      rows = legacyRes.data ?? []
-      error = legacyRes.error
-    }
+      return query.then((res) => ({
+        data: res.data as unknown as RawMealRow[] | null,
+        error: res.error,
+      }))
+    })
     if (error) throw new Error(error.message)
 
-    for (const row of rows) {
+    for (const row of data ?? []) {
       const meal = mapMeal(row, memberNamesById)
       byId.set(meal.id, meal)
     }
@@ -316,11 +397,9 @@ export async function getMeal(
   scope: MealScope,
   id: string
 ): Promise<MealWithIngredients | null> {
-  let query = supabase.from("meals").select(MEAL_SELECT).eq("id", id)
   let memberNamesById: Map<string, string> | undefined
 
   if (scope.type === "family") {
-    query = query.eq("family_id", scope.familyId)
     const { data: members } = await supabase
       .from("family_members")
       .select("user_id, display_name")
@@ -328,22 +407,20 @@ export async function getMeal(
     memberNamesById = new Map<string, string>(
       (members ?? []).map((m) => [m.user_id, m.display_name || "Membre"])
     )
-  } else {
-    query = query.eq("user_id", scope.userId).is("family_id", null)
   }
 
-  let { data, error } = await query.maybeSingle()
-  if (error && /quantity/i.test(error.message)) {
-    let legacyQuery = supabase.from("meals").select(MEAL_SELECT_LEGACY).eq("id", id)
+  const { data, error } = await runMealSelectWithFallback((selectSpec) => {
+    let query = supabase.from("meals").select(selectSpec).eq("id", id)
     if (scope.type === "family") {
-      legacyQuery = legacyQuery.eq("family_id", scope.familyId)
+      query = query.eq("family_id", scope.familyId)
     } else {
-      legacyQuery = legacyQuery.eq("user_id", scope.userId).is("family_id", null)
+      query = query.eq("user_id", scope.userId).is("family_id", null)
     }
-    const res = await legacyQuery.maybeSingle()
-    data = res.data as unknown as typeof data
-    error = res.error
-  }
+    return query.maybeSingle().then((res) => ({
+      data: res.data as unknown as RawMealRow | null,
+      error: res.error,
+    }))
+  })
   if (error) throw new Error(error.message)
   return data ? mapMeal(data, memberNamesById) : null
 }
@@ -393,6 +470,7 @@ export async function createMeals(
       id: string
       name: string
       origin: MealOrigin
+      isBigMeal: boolean
       ingredients: { name: string; quantity: string | null }[]
     }
   >()
@@ -400,17 +478,19 @@ export async function createMeals(
     const name = displayName(input.name)
     if (!name || name.length > 80) throw new Error("NAME_REQUIRED")
     const origin = input.origin ?? "user"
+    const isBigMeal = Boolean(input.isBigMeal)
     const ingredients = normalizeIngredientInputs(input.ingredientNames)
     const key = allowDuplicates
       ? `dup:${index}`
       : JSON.stringify([
           normalizeName(name),
           origin,
+          isBigMeal,
           ingredients.map((item) => [normalizeName(item.name), item.quantity]),
         ])
     const existing = distinct.get(key)
     if (existing) return existing
-    const meal = { id: crypto.randomUUID(), name, origin, ingredients }
+    const meal = { id: crypto.randomUUID(), name, origin, isBigMeal, ingredients }
     distinct.set(key, meal)
     return meal
   })
@@ -474,16 +554,24 @@ export async function createMeals(
     }
   }
 
-  const { error: mealError } = await supabase.from("meals").insert(
-    [...distinct.values()].map((meal) => ({
-      id: meal.id,
-      user_id: scope.userId,
-      family_id: scope.type === "family" ? scope.familyId : null,
-      created_by_user_id: scope.type === "family" ? scope.userId : null,
-      name: meal.name,
-      origin: meal.origin,
-    }))
-  )
+  const mealRows = [...distinct.values()].map((meal) => ({
+    id: meal.id,
+    user_id: scope.userId,
+    family_id: scope.type === "family" ? scope.familyId : null,
+    created_by_user_id: scope.type === "family" ? scope.userId : null,
+    name: meal.name,
+    origin: meal.origin,
+    is_big_meal: meal.isBigMeal,
+  }))
+  let { error: mealError } = await supabase.from("meals").insert(mealRows)
+  if (isMissingColumnError(mealError, /is_big_meal/i)) {
+    const fallbackRows = mealRows.map(({ is_big_meal: _big, ...rest }) => {
+      void _big
+      return rest
+    })
+    const fallbackRes = await supabase.from("meals").insert(fallbackRows)
+    mealError = fallbackRes.error
+  }
   if (mealError) throw new Error(mealError.message)
 
   const links = [...distinct.values()].flatMap((meal) =>
@@ -500,11 +588,7 @@ export async function createMeals(
   )
   if (links.length > 0) {
     let { error } = await supabase.from("meal_ingredients").insert(links)
-    if (
-      error &&
-      (error.code === "42703" || error.code === "PGRST204") &&
-      /quantity/i.test(error.message)
-    ) {
+    if (isMissingColumnError(error, /quantity/i)) {
       const result = await supabase.from("meal_ingredients").insert(
         links.map(({ meal_id, ingredient_id, position }) => ({
           meal_id,
@@ -618,7 +702,7 @@ async function replaceMealIngredients(
   let { error: linkError } = await supabase
     .from("meal_ingredients")
     .insert(links)
-  if (linkError && /quantity/i.test(linkError.message)) {
+  if (isMissingColumnError(linkError, /quantity/i)) {
     const fallbackLinks = links.map(({ quantity: _qty, ...rest }) => {
       void _qty
       return rest
@@ -637,6 +721,7 @@ export async function upsertMeal(
     name: string
     ingredientNames: UpsertMealIngredientInput[]
     origin?: MealOrigin
+    isBigMeal?: boolean
   }
 ): Promise<MealWithIngredients> {
   const name = displayName(input.name)
@@ -650,13 +735,29 @@ export async function upsertMeal(
     const existing = await getMeal(supabase, scope, mealId)
     if (!existing) throw new Error("MEAL_NOT_FOUND")
 
-    let updateQuery = supabase.from("meals").update({ name }).eq("id", mealId)
-    if (isFamily) {
-      updateQuery = updateQuery.eq("family_id", scope.familyId)
-    } else {
-      updateQuery = updateQuery.eq("user_id", scope.userId).is("family_id", null)
+    const updatePayload: { name: string; is_big_meal?: boolean } = { name }
+    if (input.isBigMeal !== undefined) {
+      updatePayload.is_big_meal = Boolean(input.isBigMeal)
     }
-    const { error } = await updateQuery
+
+    const runUpdate = (payload: { name: string; is_big_meal?: boolean }) => {
+      let updateQuery = supabase.from("meals").update(payload).eq("id", mealId!)
+      if (isFamily) {
+        updateQuery = updateQuery.eq("family_id", scope.familyId)
+      } else {
+        updateQuery = updateQuery.eq("user_id", scope.userId).is("family_id", null)
+      }
+      return updateQuery
+    }
+
+    let { error } = await runUpdate(updatePayload)
+    if (
+      input.isBigMeal !== undefined &&
+      isMissingColumnError(error, /is_big_meal/i)
+    ) {
+      const fallbackRes = await runUpdate({ name })
+      error = fallbackRes.error
+    }
     if (error) throw new Error(error.message)
   } else {
     const insertPayload = {
@@ -665,12 +766,24 @@ export async function upsertMeal(
       created_by_user_id: isFamily ? scope.userId : null,
       name,
       origin: input.origin ?? "user",
+      is_big_meal: Boolean(input.isBigMeal),
     }
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from("meals")
       .insert(insertPayload)
       .select("id")
       .single()
+    if (isMissingColumnError(error, /is_big_meal/i)) {
+      const { is_big_meal: _big, ...legacyPayload } = insertPayload
+      void _big
+      const fallbackRes = await supabase
+        .from("meals")
+        .insert(legacyPayload)
+        .select("id")
+        .single()
+      data = fallbackRes.data
+      error = fallbackRes.error
+    }
     if (error || !data) throw new Error(error?.message ?? "SAVE_FAILED")
     mealId = data.id
   }
@@ -702,11 +815,18 @@ export async function copyMeal(
   targetScope: MealScope,
   authorName: string
 ): Promise<MealWithIngredients> {
-  const { data: source, error: sourceError } = await supabase
-    .from("meals")
-    .select(MEAL_SELECT)
-    .eq("id", sourceMealId)
-    .maybeSingle()
+  const { data: source, error: sourceError } = await runMealSelectWithFallback(
+    (selectSpec) =>
+      supabase
+        .from("meals")
+        .select(selectSpec)
+        .eq("id", sourceMealId)
+        .maybeSingle()
+        .then((res) => ({
+          data: res.data as unknown as RawMealRow | null,
+          error: res.error,
+        }))
+  )
 
   if (sourceError || !source) throw new Error("MEAL_NOT_FOUND")
   const sourceMeal = mapMeal(source)
@@ -729,6 +849,7 @@ export async function copyMeal(
     name: newName,
     ingredientNames: ingredientInputs,
     origin: sourceMeal.origin,
+    isBigMeal: Boolean(sourceMeal.isBigMeal),
   })
 }
 

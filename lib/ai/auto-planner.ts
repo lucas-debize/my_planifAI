@@ -1,8 +1,9 @@
-import type { MealWithIngredients } from "@/lib/domain/meals"
+import { addDays } from "date-fns"
+import { isLeftoverMealName, type MealWithIngredients } from "@/lib/domain/meals"
 import type { WeekSlot } from "@/lib/domain/slots"
 import type { SlotKind } from "@/lib/week"
 import { normalizeName } from "@/lib/ingredients"
-import { isPastDay, parseISODate } from "@/lib/dates"
+import { isPastDay, parseISODate, toISODate } from "@/lib/dates"
 
 export type MealCategory = "poisson" | "viande" | "vege" | "feculent"
 
@@ -18,6 +19,37 @@ export type PlannedMealCandidate = {
   origin: "catalog" | "ai"
   category: MealCategory
   isLight: boolean
+  isBigMeal?: boolean
+  isLeftover?: boolean
+  leftoverOf?: string
+}
+
+export function getNextChronologicalSlot(
+  date: string,
+  kind: SlotKind
+): { date: string; kind: SlotKind } | null {
+  const parsed = parseISODate(date)
+  if (!parsed) return null
+  if (kind === "dejeuner") {
+    return { date, kind: "diner" }
+  }
+  return { date: toISODate(addDays(parsed, 1)), kind: "dejeuner" }
+}
+
+export function formatLeftoverMealName(mealName: string): string {
+  return `Reste : ${mealName.trim()}`.slice(0, 80).trim()
+}
+
+function buildLeftoverCandidate(bigMeal: PlannedMealCandidate): PlannedMealCandidate {
+  return {
+    name: formatLeftoverMealName(bigMeal.name),
+    ingredients: [],
+    origin: "ai",
+    category: bigMeal.category,
+    isLight: bigMeal.isLight,
+    isLeftover: true,
+    leftoverOf: bigMeal.name,
+  }
 }
 
 export type PlanProposal = {
@@ -388,9 +420,10 @@ export function generateWeekPlanProposal(params: {
     }
   }
 
-  // 2. Transformer le carnet en candidats
+  // 2. Transformer le carnet en candidats (en excluant les plats "Reste")
   const catalogCandidates: PlannedMealCandidate[] = []
   for (const meal of catalogMeals) {
+    if (isLeftoverMealName(meal.name)) continue
     const norm = normalizeName(meal.name)
     if (alreadyUsedNorms.has(norm)) continue
 
@@ -408,6 +441,7 @@ export function generateWeekPlanProposal(params: {
       origin: "catalog",
       category: profile.category,
       isLight: profile.isLight,
+      isBigMeal: Boolean(meal.isBigMeal),
     })
   }
 
@@ -465,13 +499,28 @@ export function generateWeekPlanProposal(params: {
   const shuffledCatalog = catalogPool.sort(() => Math.random() - 0.5)
   const shuffledStaples = staplesPool.sort(() => Math.random() - 0.5)
 
-  // 4. Identifier les créneaux vides (en privilégiant les créneaux d'aujourd'hui et futurs pour ne pas toucher aux jours passés)
+  // 4. Identifier les créneaux vides triés chronologiquement
+  const slotKindOrder = (kind: SlotKind) => (kind === "dejeuner" ? 0 : 1)
   const nonPastEmptySlots = slots.filter(
     (s) => s.meal === null && (!parseISODate(s.slot_date) || !isPastDay(parseISODate(s.slot_date)!))
   )
-  const emptySlots = nonPastEmptySlots.length > 0
-    ? nonPastEmptySlots
-    : slots.filter((s) => s.meal === null)
+  const emptySlots = (
+    nonPastEmptySlots.length > 0
+      ? nonPastEmptySlots
+      : slots.filter((s) => s.meal === null)
+  )
+    .slice()
+    .sort((a, b) => {
+      if (a.slot_date !== b.slot_date) {
+        return a.slot_date.localeCompare(b.slot_date)
+      }
+      return slotKindOrder(a.slot_kind) - slotKindOrder(b.slot_kind)
+    })
+
+  const emptySlotKeys = new Set(
+    emptySlots.map((s) => `${s.slot_date}:${s.slot_kind}`)
+  )
+  const scheduledLeftovers = new Map<string, PlannedMealCandidate>()
   const proposals: PlanProposal[] = []
 
   let lastCategory: MealCategory | null = null
@@ -479,51 +528,78 @@ export function generateWeekPlanProposal(params: {
   const isEnforcingCraving = rawKeywords.length > 0
 
   for (const slot of emptySlots) {
-    const isDinner = slot.slot_kind === "diner"
+    const key = `${slot.slot_date}:${slot.slot_kind}`
+    const scheduledLeftover = scheduledLeftovers.get(key)
+    if (scheduledLeftover) {
+      lastCategory = scheduledLeftover.category
+      proposals.push({
+        date: slot.slot_date,
+        kind: slot.slot_kind,
+        meal: scheduledLeftover,
+      })
+      continue
+    }
 
-    const findCandidate = (): PlannedMealCandidate | null => {
+    const isDinner = slot.slot_kind === "diner"
+    const nextSlot = getNextChronologicalSlot(slot.slot_date, slot.slot_kind)
+    const nextKey = nextSlot ? `${nextSlot.date}:${nextSlot.kind}` : null
+    const canPlaceBigMeal = Boolean(
+      nextKey && emptySlotKeys.has(nextKey) && !scheduledLeftovers.has(nextKey)
+    )
+
+    const findCandidate = (allowBigMeal: boolean): PlannedMealCandidate | null => {
+      const eligibleCatalog = allowBigMeal
+        ? shuffledCatalog
+        : shuffledCatalog.filter((c) => !c.isBigMeal)
+
       // 1. Essayer dans le carnet
-      const catalogMatch = shuffledCatalog.find((c) => {
+      const catalogMatch = eligibleCatalog.find((c) => {
         const norm = normalizeName(c.name)
         if (usedInProposal.has(norm)) return false
-        if (!isEnforcingCraving && lastCategory && c.category === lastCategory && shuffledCatalog.length > 2) return false
+        if (!isEnforcingCraving && lastCategory && c.category === lastCategory && eligibleCatalog.length > 2) return false
         if (!isEnforcingCraving && isDinner && !c.isLight && Math.random() > 0.7) return false
         return true
       })
       if (catalogMatch) return catalogMatch
 
       // Fallback dans le carnet sans contrainte de catégorie
-      const looseCatalogMatch = shuffledCatalog.find((c) => !usedInProposal.has(normalizeName(c.name)))
+      const looseCatalogMatch = eligibleCatalog.find((c) => !usedInProposal.has(normalizeName(c.name)))
       if (looseCatalogMatch) return looseCatalogMatch
 
       // Si mode carnet uniquement mais carnet épuisé, recycler les plats du carnet pour ne jamais laisser de trous
-      if (options?.onlyCatalog && shuffledCatalog.length > 0) {
-        const recycled = shuffledCatalog[Math.floor(Math.random() * shuffledCatalog.length)]
+      if (options?.onlyCatalog && eligibleCatalog.length > 0) {
+        const recycled = eligibleCatalog[Math.floor(Math.random() * eligibleCatalog.length)]
         return recycled
       }
       if (options?.onlyCatalog) return null
 
       // 2. Chercher dans les staples équilibrés
-      const stapleMatch = shuffledStaples.find((c) => {
+      const eligibleStaples = allowBigMeal
+        ? shuffledStaples
+        : shuffledStaples.filter((c) => !c.isBigMeal)
+
+      const stapleMatch = eligibleStaples.find((c) => {
         const norm = normalizeName(c.name)
         if (usedInProposal.has(norm)) return false
-        if (!isEnforcingCraving && lastCategory && c.category === lastCategory && shuffledStaples.length > 3) return false
+        if (!isEnforcingCraving && lastCategory && c.category === lastCategory && eligibleStaples.length > 3) return false
         return true
       })
       if (stapleMatch) return stapleMatch
 
-      const looseStapleMatch = shuffledStaples.find((c) => !usedInProposal.has(normalizeName(c.name)))
+      const looseStapleMatch = eligibleStaples.find((c) => !usedInProposal.has(normalizeName(c.name)))
       if (looseStapleMatch) return looseStapleMatch
 
       // Si toutes les idées uniques ont été utilisées mais qu'il reste des créneaux, recycler parmi les staples correspondants
-      if (shuffledStaples.length > 0) {
-        return shuffledStaples[Math.floor(Math.random() * shuffledStaples.length)]
+      if (eligibleStaples.length > 0) {
+        return eligibleStaples[Math.floor(Math.random() * eligibleStaples.length)]
       }
 
       return null
     }
 
-    const chosen = findCandidate()
+    const chosen = canPlaceBigMeal
+      ? findCandidate(true)
+      : findCandidate(false) ?? findCandidate(true)
     if (chosen) {
       usedInProposal.add(normalizeName(chosen.name))
       lastCategory = chosen.category
@@ -532,6 +608,10 @@ export function generateWeekPlanProposal(params: {
         kind: slot.slot_kind,
         meal: chosen,
       })
+
+      if (chosen.isBigMeal && canPlaceBigMeal && nextKey) {
+        scheduledLeftovers.set(nextKey, buildLeftoverCandidate(chosen))
+      }
     }
   }
 
@@ -549,9 +629,11 @@ export function rerollSlot(params: {
   catalogMeals: MealWithIngredients[]
   existingSlots?: WeekSlot[]
   options?: AutoPlanOptions
+  allowBigMeal?: boolean
 }): PlannedMealCandidate | null {
   const { currentMealName, proposals, catalogMeals, existingSlots, options } = params
   const isVegMode = options?.mode === "vegetarian"
+  const allowBigMeal = params.allowBigMeal !== false
 
   const usedNames = new Set(
     proposals
@@ -568,8 +650,9 @@ export function rerollSlot(params: {
 
   const pool: PlannedMealCandidate[] = []
 
-  // Carnet
+  // Carnet (hors plats "Reste")
   for (const m of catalogMeals) {
+    if (isLeftoverMealName(m.name)) continue
     const norm = normalizeName(m.name)
     if (usedNames.has(norm)) continue
     const ings = m.ingredients.map((i) => i.name)
@@ -582,6 +665,7 @@ export function rerollSlot(params: {
       origin: "catalog",
       category: prof.category,
       isLight: prof.isLight,
+      isBigMeal: Boolean(m.isBigMeal),
     })
   }
 
@@ -607,7 +691,11 @@ export function rerollSlot(params: {
   // recycler parmi les plats du carnet différents du plat actuel
   if (options?.onlyCatalog && filteredPool.length === 0 && catalogMeals.length > 0) {
     const catalogRecycled = catalogMeals
-      .filter((m) => normalizeName(m.name) !== normalizeName(currentMealName))
+      .filter(
+        (m) =>
+          !isLeftoverMealName(m.name) &&
+          normalizeName(m.name) !== normalizeName(currentMealName)
+      )
       .map((m) => {
         const ings = m.ingredients.map((i) => i.name)
         const prof = analyzeMealProfile(m.name, ings)
@@ -618,6 +706,7 @@ export function rerollSlot(params: {
           origin: "catalog" as const,
           category: prof.category,
           isLight: prof.isLight,
+          isBigMeal: Boolean(m.isBigMeal),
         }
       })
       .filter((c) => !isVegMode || (c.category !== "viande" && c.category !== "poisson"))
@@ -628,6 +717,13 @@ export function rerollSlot(params: {
   }
 
   if (filteredPool.length === 0) return null
+
+  if (!allowBigMeal) {
+    const nonBigPool = filteredPool.filter((c) => !c.isBigMeal)
+    if (nonBigPool.length > 0) {
+      filteredPool = nonBigPool
+    }
+  }
 
   // Filtrage et priorisation stricte selon les consignes saisies (stock / envies)
   if (options?.stockOrCravings?.trim()) {
@@ -667,4 +763,105 @@ export function rerollSlot(params: {
   // Tirage aléatoire parmi les meilleurs candidats correspondants
   const index = Math.floor(Math.random() * filteredPool.length)
   return filteredPool[index]
+}
+
+/**
+ * Applique un reroll sur proposals[index] en maintenant la cohérence des paires gros plat / reste.
+ */
+export function applyRerollToProposals(params: {
+  index: number
+  proposals: PlanProposal[]
+  catalogMeals: MealWithIngredients[]
+  existingSlots?: WeekSlot[]
+  options?: AutoPlanOptions
+}): { proposals: PlanProposal[]; replacement: PlannedMealCandidate } | null {
+  const { index, proposals, catalogMeals, existingSlots, options } = params
+  if (index < 0 || index >= proposals.length) return null
+
+  const target = proposals[index]
+  const nextSlot = getNextChronologicalSlot(target.date, target.kind)
+  const nextProposalIndex = nextSlot
+    ? proposals.findIndex((p) => p.date === nextSlot.date && p.kind === nextSlot.kind)
+    : -1
+
+  const replacement = rerollSlot({
+    slot: { date: target.date, kind: target.kind },
+    currentMealName: target.meal.name,
+    proposals,
+    catalogMeals,
+    existingSlots,
+    options,
+    allowBigMeal: nextProposalIndex !== -1,
+  })
+  if (!replacement) return null
+
+  const nextProposals = proposals.slice()
+  nextProposals[index] = {
+    ...target,
+    meal: replacement,
+  }
+
+  if (nextProposalIndex !== -1) {
+    const prevNext = proposals[nextProposalIndex]
+
+    if (replacement.isBigMeal) {
+      let nextNextIndex = -1
+      if (prevNext.meal.isBigMeal) {
+        const nextNextSlot = getNextChronologicalSlot(prevNext.date, prevNext.kind)
+        if (nextNextSlot) {
+          nextNextIndex = nextProposals.findIndex(
+            (p) => p.date === nextNextSlot.date && p.kind === nextNextSlot.kind
+          )
+        }
+      }
+
+      nextProposals[nextProposalIndex] = {
+        ...prevNext,
+        meal: buildLeftoverCandidate(replacement),
+      }
+
+      if (
+        nextNextIndex !== -1 &&
+        nextProposals[nextNextIndex].meal.isLeftover
+      ) {
+        const orphaned = nextProposals[nextNextIndex]
+        const freshMeal = rerollSlot({
+          slot: { date: orphaned.date, kind: orphaned.kind },
+          currentMealName: orphaned.meal.name,
+          proposals: nextProposals,
+          catalogMeals,
+          existingSlots,
+          options,
+          allowBigMeal: false,
+        })
+        if (freshMeal) {
+          nextProposals[nextNextIndex] = {
+            ...orphaned,
+            meal: freshMeal,
+          }
+        }
+      }
+    } else if (target.meal.isBigMeal && prevNext.meal.isLeftover) {
+      const freshNext = rerollSlot({
+        slot: { date: prevNext.date, kind: prevNext.kind },
+        currentMealName: prevNext.meal.name,
+        proposals: nextProposals,
+        catalogMeals,
+        existingSlots,
+        options,
+        allowBigMeal: false,
+      })
+      if (freshNext) {
+        nextProposals[nextProposalIndex] = {
+          ...prevNext,
+          meal: freshNext,
+        }
+      }
+    }
+  }
+
+  return {
+    proposals: nextProposals,
+    replacement,
+  }
 }

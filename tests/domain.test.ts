@@ -6,6 +6,9 @@ import {
   upsertMeal,
   getMeal,
   mergeMeals,
+  copyMeal,
+  isLeftoverMealName,
+  getMealsNeedingIngredients,
 } from "@/lib/domain/meals"
 import { createDevClient } from "@/lib/dev/client"
 import { withStore } from "@/lib/dev/store"
@@ -419,6 +422,88 @@ describe("Domaine Planning, Repas & Gestion de Session", () => {
         // Le repas d'un autre scope reste intact
         const stillThere = await getMeal(supabase, otherScope, foreignMeal.id)
         expect(stillThere?.id).toBe(foreignMeal.id)
+      } finally {
+        await withStore((store) => {
+          store.version = snapshot.version
+          store.seeded = snapshot.seeded
+          store.meals = snapshot.meals
+          store.ingredients = snapshot.ingredients
+          store.meal_ingredients = snapshot.meal_ingredients
+          store.plan_slots = snapshot.plan_slots
+          store.shopping_checks = snapshot.shopping_checks
+        }, true)
+      }
+    })
+  })
+
+  describe("Helpers isLeftoverMealName, getMealsNeedingIngredients et persistance isBigMeal", () => {
+    it("identifie les noms de restes (singulier et pluriel) sans faux positifs", () => {
+      expect(isLeftoverMealName("Reste")).toBe(true)
+      expect(isLeftoverMealName("  restes  ")).toBe(true)
+      expect(isLeftoverMealName("Reste : Lasagnes")).toBe(true)
+      expect(isLeftoverMealName("Restes de couscous")).toBe(true)
+      expect(isLeftoverMealName("Restaurant")).toBe(false)
+      expect(isLeftoverMealName("Poulet rôti")).toBe(false)
+      expect(isLeftoverMealName("Restaurer")).toBe(false)
+    })
+
+    it("filtre uniquement les plats sans ingrédients qui ne sont pas des restes", () => {
+      const meals = [
+        { id: "1", name: "Lasagnes", origin: "user" as const, ingredients: [] },
+        {
+          id: "2",
+          name: "Salade",
+          origin: "user" as const,
+          ingredients: [{ id: "i-1", name: "Laitue" }],
+        },
+        { id: "3", name: "Reste : Lasagnes", origin: "ai" as const, ingredients: [] },
+        { id: "4", name: "Restes de raclette", origin: "user" as const, ingredients: [] },
+        { id: "5", name: "Couscous", origin: "ai" as const, ingredients: [] },
+      ]
+
+      expect(getMealsNeedingIngredients(meals).map((m) => m.id)).toEqual(["1", "5"])
+    })
+
+    it("persiste isBigMeal sur upsertMeal et le préserve sur update partiel et copyMeal", async () => {
+      const supabase = createDevClient()
+      const userId = "11111111-1111-4111-8111-111111111111"
+      const personalScope = { type: "personal" as const, userId }
+      const familyScope = {
+        type: "family" as const,
+        familyId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        userId,
+        authorName: "Alice",
+      }
+      const snapshot = await withStore((store) => structuredClone(store), false)
+
+      try {
+        const created = await upsertMeal(supabase, personalScope, {
+          name: "Boeuf bourguignon",
+          ingredientNames: [{ name: "Boeuf", quantity: "800g" }],
+          isBigMeal: true,
+        })
+        expect(created.isBigMeal).toBe(true)
+
+        // Update sans isBigMeal préserve true
+        const renamed = await upsertMeal(supabase, personalScope, {
+          id: created.id,
+          name: "Boeuf bourguignon maison",
+          ingredientNames: [{ name: "Boeuf", quantity: "800g" }],
+        })
+        expect(renamed.isBigMeal).toBe(true)
+
+        // copyMeal préserve isBigMeal: true
+        const copied = await copyMeal(supabase, created.id, familyScope, "Alice")
+        expect(copied.isBigMeal).toBe(true)
+
+        // Toggle à false explicite
+        const toggledOff = await upsertMeal(supabase, personalScope, {
+          id: created.id,
+          name: "Boeuf bourguignon maison",
+          ingredientNames: [{ name: "Boeuf", quantity: "800g" }],
+          isBigMeal: false,
+        })
+        expect(toggledOff.isBigMeal).toBe(false)
       } finally {
         await withStore((store) => {
           store.version = snapshot.version
