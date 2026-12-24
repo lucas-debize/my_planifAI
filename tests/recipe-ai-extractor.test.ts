@@ -6,6 +6,7 @@ import {
   extractRecipesFromTextWithFallback,
   formatExtractedRecipesAsText,
   parseExtractedRecipesJson,
+  readRecipeJsonPayload,
 } from "@/lib/ai/recipe-ai-extractor"
 import { extractRecipesFromTextLocal } from "@/lib/ai/recipe-extractor"
 
@@ -121,6 +122,36 @@ describe("Extraction dédiée de recettes IA & locale (recipe-ai-extractor)", ()
       expect(parseExtractedRecipesJson("aucun objet ici", "image")).toEqual([])
       expect(parseExtractedRecipesJson(JSON.stringify({ wrong: [] }), "image")).toEqual([])
       expect(parseExtractedRecipesJson(JSON.stringify({ recipes: [] }), "image")).toEqual([])
+    })
+
+    it("filtre les titres ressemblant à un refus ou une erreur IA dans readRecipeJsonPayload", () => {
+      const payload = readRecipeJsonPayload(
+        JSON.stringify({
+          recipes: [
+            { title: "Désolé, impossible de lire l'image", ingredients: [] },
+            { title: "Utilisez l'onglet Texte", ingredients: [] },
+            { title: "Quiche lorraine", ingredients: [{ name: "Lardons", quantity: "200g" }] },
+          ],
+        }),
+        "image"
+      )
+      expect(payload.isJson).toBe(true)
+      expect(payload.recipes.map((r) => r.title)).toEqual(["Quiche lorraine"])
+    })
+
+    it("reconnaît un payload JSON d'erreur explicite { recipes: [], error } sans faux plats", () => {
+      const payload = readRecipeJsonPayload(
+        JSON.stringify({ recipes: [], error: "La photo est trop floue pour être lue." }),
+        "image"
+      )
+      expect(payload).toEqual({
+        isJson: true,
+        recipes: [],
+        error: "La photo est trop floue pour être lue.",
+      })
+
+      const plain = readRecipeJsonPayload("Tarte aux pommes\n- 4 pommes", "text")
+      expect(plain).toEqual({ isJson: false, recipes: [] })
     })
   })
 
@@ -541,6 +572,46 @@ Ingrédients :
       expect(result.batch.meals.length).toBe(1)
       expect(result.batch.meals[0].title).toBe("Quiche aux poireaux")
       expect(result.batch.meals[0].ingredients).toEqual(["Poireaux", "Pâte brisée"])
+    })
+
+    it("ne fabrique aucun faux plat quand un fournisseur IA renvoie un JSON d'erreur explicite", async () => {
+      globalThis.fetch = async (url: string | URL | Request) => {
+        if (url.toString().includes("generativelanguage.googleapis.com")) {
+          return Response.json({
+            candidates: [
+              {
+                finishReason: "STOP",
+                content: {
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        recipes: [],
+                        error: "Aucune recette présente dans ce texte.",
+                      }),
+                    },
+                  ],
+                },
+              },
+            ],
+          })
+        }
+        return new Response("Not found", { status: 404 })
+      }
+
+      const result = await extractRecipesFromTextWithFallback(
+        "Ceci est une note sans rapport avec la cuisine.",
+        { GEMINI_API_KEY: "AIza-test-key" }
+      )
+      expect(result.provider).toBe("gemini")
+      expect(result.batch.meals).toEqual([])
+    })
+
+    it("ne synthétise aucun faux plat sur un texte de refus IA même sans clé IA", async () => {
+      const result = await extractRecipesFromTextWithFallback(
+        "Désolé, je ne peux pas lire cette image car elle est trop floue.",
+        {}
+      )
+      expect(result.batch.meals).toEqual([])
     })
   })
 })

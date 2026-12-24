@@ -2,6 +2,12 @@ import { describe, it, expect, beforeEach, afterEach } from "bun:test"
 import { extractRecipeFromImageAction, transcribeImageBuffer } from "@/lib/actions/ai"
 import { parsePlanningToWeekSlots } from "@/lib/ai/recipe-extractor"
 import { RECIPE_VISION_PROMPT } from "@/lib/ai/recipe-ai-extractor"
+import {
+  PLANNING_OR_LIST_VISION_PROMPT,
+  isAiErrorOrRefusalLine,
+  isAiErrorOrRefusalText,
+  parsePlanningOrListVisionResponse,
+} from "@/lib/ai/error-guard"
 
 describe("Extraction d'images de planning repas (AI Vision)", () => {
   const originalEnv = { ...process.env }
@@ -463,5 +469,222 @@ Lundi soir : Omelette aux champignons`
     expect(sentPrompt).toBe(RECIPE_VISION_PROMPT)
     expect(sentMimeType).toBe("application/json")
     expect(raw).toContain("Crêpes")
+  })
+
+  it("rejette une réponse d'excuse ou de refus IA dans extractRecipeFromImageAction sans créer de faux repas", async () => {
+    process.env.GEMINI_API_KEY = "test-gemini-key"
+    globalThis.fetch = async () =>
+      Response.json({
+        candidates: [
+          {
+            finishReason: "STOP",
+            content: {
+              parts: [
+                {
+                  text: "Désolé, je ne peux pas lire ce planning car l'image est trop floue et ne contient aucun repas lisible.",
+                },
+              ],
+            },
+          },
+        ],
+      })
+
+    const formData = new FormData()
+    formData.append("image", new File(["blurry"], "blurry.jpg", { type: "image/jpeg" }))
+
+    await expect(extractRecipeFromImageAction(formData)).rejects.toThrow(/Aucun repas/i)
+  })
+
+  it("rejette une réponse vision ne contenant que des cases non renseignées", async () => {
+    process.env.GEMINI_API_KEY = "test-gemini-key"
+    globalThis.fetch = async () =>
+      Response.json({
+        candidates: [
+          {
+            finishReason: "STOP",
+            content: {
+              parts: [
+                {
+                  text: "Lundi midi : non renseigné\nLundi soir : non renseigné",
+                },
+              ],
+            },
+          },
+        ],
+      })
+
+    const formData = new FormData()
+    formData.append("image", new File(["blank"], "blank.jpg", { type: "image/jpeg" }))
+
+    await expect(extractRecipeFromImageAction(formData)).rejects.toThrow(/Aucun plat/i)
+  })
+})
+
+describe("Garde d'erreurs IA et prompt vision Planning & Liste (error-guard)", () => {
+  it("expose un prompt JSON strict gérant planning, liste de plats et image illisible", () => {
+    expect(PLANNING_OR_LIST_VISION_PROMPT).toContain('"kind"')
+    expect(PLANNING_OR_LIST_VISION_PROMPT).toContain('"planning"')
+    expect(PLANNING_OR_LIST_VISION_PROMPT).toContain('"list"')
+    expect(PLANNING_OR_LIST_VISION_PROMPT).toContain('"unreadable"')
+    expect(PLANNING_OR_LIST_VISION_PROMPT).toContain('"lines"')
+    expect(PLANNING_OR_LIST_VISION_PROMPT).toContain('"dishes"')
+    expect(PLANNING_OR_LIST_VISION_PROMPT).toContain('"error"')
+  })
+
+  it("détecte les refus, excuses et messages d'erreur IA en français et en anglais", () => {
+    const errorTexts = [
+      "Désolé, je ne peux pas lire cette image.",
+      "Je ne parviens pas à déchiffrer l'écriture manuscrite.",
+      "Impossible d'analyser cette photo.",
+      "Impossible de reconnaître les plats sur cette photo.",
+      "Cette image ne contient aucun repas ni planning.",
+      "L'image est trop floue pour être lue.",
+      "Aucun repas n'a été détecté.",
+      "Quota IA dépassé, veuillez réessayer demain.",
+      "Erreur technique lors de l'analyse HTTP 503.",
+      "Le service IA est temporairement indisponible.",
+      "Veuillez vérifier votre clé API.",
+      "I'm sorry, I cannot read this image.",
+      "I am sorry, I can't extract any meals from this photo.",
+      "Unable to analyze the image because it is too blurry.",
+      "No meals found in the picture.",
+      "Rate limit exceeded (HTTP 429).",
+    ]
+
+    for (const sample of errorTexts) {
+      expect(isAiErrorOrRefusalText(sample)).toBe(true)
+      expect(isAiErrorOrRefusalLine(sample)).toBe(true)
+    }
+
+    const lineOnlyHints = [
+      "Utilisez l'onglet Texte pour saisir vos plats.",
+      "Vérifiez votre clé API dans les paramètres.",
+      "Réessayez plus tard.",
+      "Erreur 502",
+    ]
+    for (const sample of lineOnlyHints) {
+      expect(isAiErrorOrRefusalLine(sample)).toBe(true)
+    }
+  })
+
+  it("ne déclenche aucun faux positif sur des noms de plats ou plannings français normaux", () => {
+    const validSamples = [
+      "Lundi midi : Salade verte",
+      "Samedi midi : Haricots verts / Poisson",
+      "Samedi soir : non renseigné",
+      "Vendredi soir : *(non renseigné)*",
+      "Filet de sole meunière",
+      "Poulet rôti et haricots verts",
+      "Corne de boeuf / Tartiflette",
+      "Bouchées à la reine",
+      "Reste de lasagnes",
+      "Pique-nique",
+      "Restaurant",
+      "Pâtes puttanesca",
+      "Oeufs coque champignons",
+      "=== PLAT : Lasagnes maison ===\n(Aucun ingrédient renseigné)",
+    ]
+
+    for (const sample of validSamples) {
+      expect(isAiErrorOrRefusalText(sample)).toBe(false)
+      expect(isAiErrorOrRefusalLine(sample)).toBe(false)
+    }
+  })
+
+  it("parse une réponse vision JSON de type planning et filtre les lignes parasites", () => {
+    const raw = [
+      "```json",
+      JSON.stringify({
+        kind: "planning",
+        error: null,
+        lines: [
+          "Lundi midi : Poulet rôti",
+          "Lundi soir : Soupe de légumes",
+          "Impossible de lire le mardi midi",
+        ],
+        dishes: [],
+      }),
+      "```",
+    ].join("\n")
+
+    expect(parsePlanningOrListVisionResponse(raw)).toEqual({
+      ok: true,
+      kind: "planning",
+      lines: ["Lundi midi : Poulet rôti", "Lundi soir : Soupe de légumes"],
+    })
+  })
+
+  it("parse une réponse vision JSON de type list (liste simple de plats sans jours ni ingrédients)", () => {
+    const raw = JSON.stringify({
+      kind: "list",
+      error: null,
+      lines: [],
+      dishes: ["Couscous", "Tartiflette", "Salade César", "Ramen"],
+    })
+
+    expect(parsePlanningOrListVisionResponse(raw)).toEqual({
+      ok: true,
+      kind: "list",
+      dishes: ["Couscous", "Tartiflette", "Salade César", "Ramen"],
+    })
+  })
+
+  it("rejette proprement une réponse JSON unreadable avec son message d'erreur", () => {
+    const withError = JSON.stringify({
+      kind: "unreadable",
+      error: "La photo est trop sombre et floue.",
+      lines: [],
+      dishes: [],
+    })
+    expect(parsePlanningOrListVisionResponse(withError)).toEqual({
+      ok: false,
+      error: "La photo est trop sombre et floue.",
+    })
+
+    const withoutError = JSON.stringify({
+      kind: "unreadable",
+      error: null,
+      lines: [],
+      dishes: [],
+    })
+    const res = parsePlanningOrListVisionResponse(withoutError)
+    expect(res.ok).toBe(false)
+    if (!res.ok) {
+      expect(res.error).toContain("Aucun planning")
+    }
+  })
+
+  it("rejette un JSON dont tous les éléments sont des phrases de refus", () => {
+    const poisoned = JSON.stringify({
+      kind: "list",
+      error: null,
+      lines: [],
+      dishes: [
+        "Désolé, je ne peux pas lire cette image.",
+        "Utilisez l'onglet Texte.",
+      ],
+    })
+    const res = parsePlanningOrListVisionResponse(poisoned)
+    expect(res.ok).toBe(false)
+  })
+
+  it("accepte du texte brut culinaire hors JSON et rejette les refus IA hors JSON", () => {
+    expect(
+      parsePlanningOrListVisionResponse("Lundi midi : Quiche lorraine\nLundi soir : Salade verte")
+    ).toEqual({
+      ok: true,
+      kind: "raw",
+      text: "Lundi midi : Quiche lorraine\nLundi soir : Salade verte",
+    })
+
+    const frRefusal = parsePlanningOrListVisionResponse(
+      "Désolé, cette image ne contient aucun repas lisible."
+    )
+    expect(frRefusal.ok).toBe(false)
+
+    const enRefusal = parsePlanningOrListVisionResponse(
+      "I'm sorry, I cannot read any meals or recipes from this photo."
+    )
+    expect(enRefusal.ok).toBe(false)
   })
 })

@@ -1,5 +1,6 @@
 import { displayName, normalizeName } from "@/lib/ingredients"
 import { STAPLE_MEALS } from "@/lib/ai/auto-planner"
+import { isAiErrorOrRefusalLine, isAiErrorOrRefusalText } from "@/lib/ai/error-guard"
 import { addDays } from "date-fns"
 import { parseISODate, toISODate } from "@/lib/dates"
 
@@ -826,6 +827,138 @@ const CLASSIC_DISH_RECIPES: {
     ],
   },
   {
+    keywords: ["gratin de courgettes", "gratin courgettes", "gratin courgette"],
+    ingredients: [
+      { name: "Courgettes", quantity: "4" },
+      { name: "Crème fraîche", quantity: "20cl" },
+      { name: "Emmental râpé", quantity: "120g" },
+      { name: "Ail", quantity: "1 gousse" },
+      { name: "Oeufs", quantity: "2" },
+    ],
+  },
+  {
+    keywords: ["oeufs au plat", "oeuf au plat"],
+    ingredients: [
+      { name: "Oeufs", quantity: "4" },
+      { name: "Beurre", quantity: "20g" },
+      { name: "Pain", quantity: "4 tranches" },
+    ],
+  },
+  {
+    keywords: ["oeufs brouilles", "oeuf brouille"],
+    ingredients: [
+      { name: "Oeufs", quantity: "6" },
+      { name: "Beurre", quantity: "30g" },
+      { name: "Crème fraîche", quantity: "5cl" },
+      { name: "Ciboulette", quantity: "1 bouquet" },
+    ],
+  },
+  {
+    keywords: ["oeufs coque", "oeuf coque", "oeufs a la coque", "oeuf a la coque"],
+    ingredients: [
+      { name: "Oeufs", quantity: "4" },
+      { name: "Pain", quantity: "4 tranches" },
+      { name: "Beurre", quantity: "25g" },
+    ],
+  },
+  {
+    keywords: ["boeuf carotte", "boeuf carottes", "boeuf aux carottes"],
+    ingredients: [
+      { name: "Boeuf à braiser", quantity: "800g" },
+      { name: "Carottes", quantity: "5" },
+      { name: "Oignon", quantity: "2" },
+      { name: "Ail", quantity: "2 gousses" },
+      { name: "Bouillon de boeuf", quantity: "1 cube" },
+    ],
+  },
+  {
+    keywords: ["boeuf saute", "saute de boeuf", "pave de boeuf", "filet de boeuf", "entrecote", "bavette"],
+    ingredients: [
+      { name: "Boeuf", quantity: "600g" },
+      { name: "Beurre", quantity: "25g" },
+      { name: "Oignon", quantity: "1" },
+      { name: "Ail", quantity: "1 gousse" },
+    ],
+  },
+  {
+    keywords: ["galette", "galettes"],
+    ingredients: [
+      { name: "Galettes de sarrasin", quantity: "4" },
+      { name: "Jambon", quantity: "4 tranches" },
+      { name: "Oeufs", quantity: "4" },
+      { name: "Emmental râpé", quantity: "100g" },
+      { name: "Beurre", quantity: "20g" },
+    ],
+  },
+  {
+    keywords: ["wrap", "wraps"],
+    ingredients: [
+      { name: "Tortillas", quantity: "4" },
+      { name: "Poulet", quantity: "300g" },
+      { name: "Salade verte", quantity: "1" },
+      { name: "Tomates", quantity: "2" },
+      { name: "Fromage frais", quantity: "100g" },
+    ],
+  },
+  {
+    keywords: ["puree"],
+    ingredients: [
+      { name: "Pommes de terre", quantity: "800g" },
+      { name: "Lait", quantity: "20cl" },
+      { name: "Beurre", quantity: "40g" },
+    ],
+  },
+  {
+    keywords: ["frites", "frite"],
+    ingredients: [
+      { name: "Pommes de terre", quantity: "800g" },
+      { name: "Huile", quantity: "3 c. à soupe" },
+    ],
+  },
+  {
+    keywords: ["lentilles", "lentille"],
+    ingredients: [
+      { name: "Lentilles vertes", quantity: "300g" },
+      { name: "Carottes", quantity: "2" },
+      { name: "Oignon", quantity: "1" },
+      { name: "Bouillon de légumes", quantity: "1 cube" },
+    ],
+  },
+  {
+    keywords: ["courgettes", "courgette"],
+    ingredients: [
+      { name: "Courgettes", quantity: "3" },
+      { name: "Huile d'olive", quantity: "2 c. à soupe" },
+      { name: "Ail", quantity: "1 gousse" },
+    ],
+  },
+  {
+    keywords: ["pommes de terre", "pomme de terre", "patates", "patate"],
+    ingredients: [
+      { name: "Pommes de terre", quantity: "800g" },
+      { name: "Beurre", quantity: "25g" },
+      { name: "Ail", quantity: "1 gousse" },
+    ],
+  },
+  {
+    keywords: ["saumon"],
+    ingredients: [
+      { name: "Pavés de saumon", quantity: "4" },
+      { name: "Citron", quantity: "1" },
+      { name: "Crème fraîche", quantity: "15cl" },
+      { name: "Huile d'olive", quantity: "2 c. à soupe" },
+    ],
+  },
+  {
+    keywords: ["cabillaud", "colin"],
+    ingredients: [
+      { name: "Filets de cabillaud", quantity: "4" },
+      { name: "Citron", quantity: "1" },
+      { name: "Beurre", quantity: "25g" },
+      { name: "Crème fraîche", quantity: "15cl" },
+    ],
+  },
+  {
     keywords: ["steak"],
     ingredients: [
       { name: "Steak", quantity: "4" },
@@ -837,6 +970,110 @@ const CLASSIC_DISH_RECIPES: {
     ingredients: [
       { name: "Filets de poisson", quantity: "4" },
       { name: "Citron", quantity: "1" },
+      { name: "Beurre", quantity: "20g" },
+    ],
+  },
+  {
+    keywords: ["veloute", "soupe", "potage"],
+    ingredients: [
+      { name: "Carottes", quantity: "3" },
+      { name: "Poireaux", quantity: "2" },
+      { name: "Pommes de terre", quantity: "2" },
+      { name: "Oignon", quantity: "1" },
+      { name: "Bouillon de légumes", quantity: "1 cube" },
+    ],
+  },
+  {
+    keywords: ["quiche"],
+    ingredients: [
+      { name: "Pâte brisée", quantity: "1" },
+      { name: "Oeufs", quantity: "3" },
+      { name: "Crème fraîche", quantity: "20cl" },
+      { name: "Emmental râpé", quantity: "100g" },
+    ],
+  },
+  {
+    keywords: ["tarte"],
+    ingredients: [
+      { name: "Pâte brisée", quantity: "1" },
+      { name: "Oeufs", quantity: "3" },
+      { name: "Crème fraîche", quantity: "20cl" },
+      { name: "Emmental râpé", quantity: "80g" },
+    ],
+  },
+  {
+    keywords: ["salade"],
+    ingredients: [
+      { name: "Salade verte", quantity: "1" },
+      { name: "Tomates", quantity: "2" },
+      { name: "Concombre", quantity: "1" },
+      { name: "Vinaigrette", quantity: "3 c. à soupe" },
+    ],
+  },
+  {
+    keywords: ["gratin"],
+    ingredients: [
+      { name: "Pommes de terre", quantity: "600g" },
+      { name: "Crème fraîche", quantity: "20cl" },
+      { name: "Lait", quantity: "15cl" },
+      { name: "Emmental râpé", quantity: "120g" },
+    ],
+  },
+  {
+    keywords: ["curry"],
+    ingredients: [
+      { name: "Lait de coco", quantity: "20cl" },
+      { name: "Curry", quantity: "2 c. à café" },
+      { name: "Oignon", quantity: "1" },
+      { name: "Riz", quantity: "300g" },
+    ],
+  },
+  {
+    keywords: ["poulet"],
+    ingredients: [
+      { name: "Filets de poulet", quantity: "500g" },
+      { name: "Oignon", quantity: "1" },
+      { name: "Huile d'olive", quantity: "2 c. à soupe" },
+      { name: "Ail", quantity: "1 gousse" },
+    ],
+  },
+  {
+    keywords: ["dinde"],
+    ingredients: [
+      { name: "Escalopes de dinde", quantity: "500g" },
+      { name: "Crème fraîche", quantity: "15cl" },
+      { name: "Champignons", quantity: "200g" },
+      { name: "Beurre", quantity: "20g" },
+    ],
+  },
+  {
+    keywords: ["porc", "filet mignon"],
+    ingredients: [
+      { name: "Côtes de porc", quantity: "4" },
+      { name: "Oignon", quantity: "1" },
+      { name: "Beurre", quantity: "20g" },
+      { name: "Ail", quantity: "1 gousse" },
+    ],
+  },
+  {
+    keywords: ["jambon"],
+    ingredients: [
+      { name: "Jambon", quantity: "4 tranches" },
+      { name: "Beurre", quantity: "20g" },
+    ],
+  },
+  {
+    keywords: ["pates", "spaghetti", "tagliatelle", "coquillette", "penne"],
+    ingredients: [
+      { name: "Pâtes", quantity: "400g" },
+      { name: "Beurre", quantity: "25g" },
+      { name: "Parmesan", quantity: "50g" },
+    ],
+  },
+  {
+    keywords: ["riz"],
+    ingredients: [
+      { name: "Riz", quantity: "300g" },
       { name: "Beurre", quantity: "20g" },
     ],
   },
@@ -862,6 +1099,10 @@ export function getDefaultRecipeForDish(dishName: string): ExtractedIngredient[]
     if (
       classic.keywords.some((kw) => {
         const cleanKw = kw.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+        if (cleanKw.length <= 3) {
+          const boundaryPattern = new RegExp(`(?:^|\\s)${cleanKw}(?:\\s|$)`)
+          return boundaryPattern.test(unaccented)
+        }
         return norm.includes(kw) || unaccented.includes(cleanKw)
       })
     ) {
@@ -890,10 +1131,12 @@ export function getDefaultRecipeForDish(dishName: string): ExtractedIngredient[]
 export function cleanDishName(rawName: string): string {
   if (!rawName) return ""
   let s = rawName.trim()
+  if (isAiErrorOrRefusalLine(s)) return ""
 
   // Retirer markdown gras / italique / titres
   s = s.replace(/[*#_]/g, "").trim()
   s = s.replace(/^["'«»“”]+|["'«»“”]+$/g, "").trim()
+  if (isAiErrorOrRefusalLine(s)) return ""
 
   // Si la ligne contient un créneau précédé de bruit ou en milieu de ligne, cibler le contenu après le créneau
   const slotMatch = s.match(
@@ -936,6 +1179,9 @@ export function cleanDishName(rawName: string): string {
   }
 
   // Élimination des mentions non-plats
+  if (isAiErrorOrRefusalLine(s)) {
+    return ""
+  }
   if (/^(?:non renseign[eé]|libre|rien|aucun|invit[eé](?:\([a-z]\))?e?s?)$/i.test(s)) {
     return ""
   }
@@ -1268,12 +1514,15 @@ function parseSingleRecipe(
 const FRENCH_CULINARY_HINTS: Record<string, true> = {
   lundi: true, mardi: true, mercredi: true, jeudi: true, vendredi: true, samedi: true, dimanche: true,
   midi: true, soir: true, dejeuner: true, diner: true, matin: true, gouter: true, repas: true, menu: true, semaine: true, planning: true,
-  viande: true, boeuf: true, poulet: true, porc: true, jambon: true, steak: true, poisson: true, saumon: true, cabillaud: true, thon: true,
-  pate: true, pates: true, riz: true, pomme: true, pommes: true, frite: true, frites: true, salade: true, soupe: true, potage: true, haricot: true,
-  haricots: true, tomate: true, tomates: true, fromage: true, oeuf: true, oeufs: true, pain: true, crepe: true, crepes: true, tarte: true,
-  pizza: true, cake: true, gnocchi: true, gnocci: true, sauce: true, creme: true, huile: true, beurre: true, sel: true, poivre: true,
-  plat: true, recette: true, reste: true, restes: true, curry: true, gratin: true, quiche: true, lasagne: true, puree: true,
-  panini: true, nems: true, tartiflette: true, bolo: true, croque: true, croissant: true, chevre: true, endive: true, calmar: true,
+  viande: true, boeuf: true, poulet: true, porc: true, dinde: true, veau: true, jambon: true, steak: true, poisson: true, saumon: true, cabillaud: true, colin: true, thon: true, crevette: true, crevettes: true,
+  pate: true, pates: true, spaghetti: true, tagliatelle: true, tagliatelles: true, riz: true, semoule: true, quinoa: true, lentille: true, lentilles: true,
+  pomme: true, pommes: true, patate: true, patates: true, frite: true, frites: true, salade: true, soupe: true, veloute: true, potage: true,
+  haricot: true, haricots: true, courgette: true, courgettes: true, carotte: true, carottes: true, poireau: true, poireaux: true, brocoli: true, chou: true, epinard: true, epinards: true, champignon: true, champignons: true, tomate: true, tomates: true,
+  fromage: true, oeuf: true, oeufs: true, omelette: true, pain: true, crepe: true, crepes: true, galette: true, galettes: true, wrap: true, wraps: true, tarte: true,
+  pizza: true, burger: true, tacos: true, fajitas: true, couscous: true, risotto: true, blanquette: true, raclette: true, ratatouille: true, taboule: true, chili: true, dahl: true, tajine: true, ramen: true, sushi: true,
+  cake: true, gnocchi: true, gnocci: true, sauce: true, creme: true, huile: true, beurre: true, sel: true, poivre: true,
+  plat: true, recette: true, reste: true, restes: true, curry: true, gratin: true, quiche: true, lasagne: true, lasagnes: true, puree: true,
+  panini: true, nems: true, tartiflette: true, bolo: true, bolognaise: true, carbonara: true, croque: true, croissant: true, chevre: true, endive: true, endives: true, calmar: true, saucisse: true, saucisses: true, roti: true, hachis: true, parmentier: true, bourguignon: true, rougail: true,
 }
 
 export function isOcrGibberish(text: string): boolean {
@@ -1295,7 +1544,7 @@ export function extractMealsFromText(
   rawText: string,
   source?: "url" | "text" | "json-ld" | "image",
   forceKind?: "list" | "single",
-  options?: { splitCompoundDishes?: boolean }
+  options?: { splitCompoundDishes?: boolean; skipOcrGibberishCheck?: boolean }
 ): ExtractedMealBatch {
   const splitCompoundDishes = options?.splitCompoundDishes === true
   const trimmed = rawText.trim()
@@ -1307,7 +1556,13 @@ export function extractMealsFromText(
     }
   }
 
-  if (source === "image" && isOcrGibberish(rawText)) {
+  if (source === "image" && isAiErrorOrRefusalText(rawText)) {
+    throw new Error(
+      "L'image n'a pas pu être lue par l'IA. Vérifiez la netteté et l'éclairage de la photo, ou utilisez l'onglet Texte."
+    )
+  }
+
+  if (source === "image" && !options?.skipOcrGibberishCheck && isOcrGibberish(rawText)) {
     throw new Error(
       "L'écriture manuscrite sur cette photo n'a pas pu être reconnue par l'OCR local. Pour importer vos repas, utilisez l'onglet Texte (saisie ou dictée vocale au micro) ou activez une clé Google Gemini 100% gratuite (sans carte bancaire sur aistudio.google.com)."
     )
@@ -1388,7 +1643,17 @@ export function extractMealsFromText(
     return { meals, addExplicitMeal, addDishLine }
   }
 
-  const lines = normalizeDayLines(rawText.split(/\r?\n/))
+  const lines = normalizeDayLines(
+    rawText.split(/\r?\n/).filter((line) => !isAiErrorOrRefusalLine(line))
+  ).filter((line) => !isAiErrorOrRefusalLine(line))
+
+  if (lines.length === 0) {
+    return {
+      kind: "single",
+      meals: [],
+      source: source ?? "text",
+    }
+  }
   // Heuristique 1 : Marqueurs multi-plats explicites (=== PLAT : [Nom] === ou PLAT : [Nom])
   const platMarkerCount = lines.filter((l) => PLAT_MARKER_REGEX.test(l.trim())).length
   if (platMarkerCount > 0) {
@@ -1464,12 +1729,10 @@ export function extractMealsFromText(
       }
     }
 
-    if (collector.meals.length > 0) {
-      return {
-        kind: collector.meals.length > 1 ? "list" : "single",
-        meals: collector.meals,
-        source: source ?? "text",
-      }
+    return {
+      kind: collector.meals.length > 1 ? "list" : "single",
+      meals: collector.meals,
+      source: source ?? "text",
     }
   }
 
@@ -1556,6 +1819,9 @@ export function extractMealsFromText(
     if (collector.meals.length > 0) {
       return { kind: "list", meals: collector.meals, source: source ?? "text" }
     }
+    if (listLines.length > 0) {
+      return { kind: "list", meals: [], source: source ?? "text" }
+    }
   }
 
   // Plat unique
@@ -1563,6 +1829,16 @@ export function extractMealsFromText(
     lines.filter((line) => !HEADER_LINE_REGEX.test(line.trim())).join("\n"),
     source
   )
+  if (
+    isAiErrorOrRefusalLine(single.title) ||
+    (single.title === "Nouvelle recette" && single.detailedIngredients.length === 0)
+  ) {
+    return {
+      kind: "single",
+      meals: [],
+      source: source ?? "text",
+    }
+  }
   if (single.detailedIngredients.length === 0 && single.title && single.title !== "Nouvelle recette") {
     const defaultIngs = getDefaultRecipeForDish(single.title)
     single.detailedIngredients = defaultIngs
@@ -1726,6 +2002,7 @@ function parseBlockAsLocalRecipe(
   const parsed = parseSingleRecipe(normalized, source)
   if (
     !parsed.title ||
+    isAiErrorOrRefusalLine(parsed.title) ||
     (parsed.title === "Nouvelle recette" && parsed.detailedIngredients.length === 0)
   ) {
     return null
@@ -1752,7 +2029,17 @@ export function extractRecipesFromTextLocal(
     return { kind: "single", meals: [], source }
   }
 
-  const rawLines = trimmed.split(/\r?\n/)
+  if (source === "image" && isAiErrorOrRefusalText(trimmed)) {
+    return { kind: "single", meals: [], source }
+  }
+
+  const rawLines = trimmed
+    .split(/\r?\n/)
+    .filter((line) => !isAiErrorOrRefusalLine(line))
+
+  if (rawLines.length === 0) {
+    return { kind: "single", meals: [], source }
+  }
 
   // 1. Marqueurs explicites === PLAT : Titre ===
   const hasPlatMarkers = rawLines.some((line) => PLAT_MARKER_REGEX.test(line.trim()))
@@ -1778,7 +2065,7 @@ export function extractRecipesFromTextLocal(
 
     const meals: ExtractedRecipe[] = []
     for (const block of blocks) {
-      if (!block.title || block.title.length < 2) continue
+      if (!block.title || block.title.length < 2 || isAiErrorOrRefusalLine(block.title)) continue
 
       const normalizedBlock = normalizeBlockForSingleRecipeParser(block.lines)
       const parsed = normalizedBlock
@@ -1973,7 +2260,7 @@ export function extractRecipesFromTextLocal(
   // 4. Recette unique avec ingrédients extraits
   const singleNormalized = normalizeBlockForSingleRecipeParser(rawLines)
   const singleParsed = parseSingleRecipe(singleNormalized, source)
-  if (singleParsed.detailedIngredients.length > 0) {
+  if (singleParsed.detailedIngredients.length > 0 && !isAiErrorOrRefusalLine(singleParsed.title)) {
     return {
       kind: "single",
       meals: [

@@ -4,16 +4,28 @@ import {
   extractMealsFromText,
   extractRecipesFromTextLocal,
   type ExtractedMealBatch,
+  type ExtractedRecipe,
 } from "@/lib/ai/recipe-extractor"
+import {
+  PLANNING_OR_LIST_VISION_PROMPT,
+  isAiErrorOrRefusalText,
+  parsePlanningOrListVisionResponse,
+} from "@/lib/ai/error-guard"
 import {
   RECIPE_VISION_PROMPT,
   formatExtractedRecipesAsText,
-  parseExtractedRecipesJson,
+  readRecipeJsonPayload,
 } from "@/lib/ai/recipe-ai-extractor"
 import { createClient } from "@/lib/supabase/server"
 
 export const dynamic = "force-dynamic"
 export const maxDuration = 60
+
+const UNREADABLE_RECIPE_ERROR =
+  "Aucune recette ni aucun plat n'a pu être identifié sur cette photo. Vérifiez la netteté de l'image ou utilisez l'onglet Texte."
+
+const UNREADABLE_PLANNING_ERROR =
+  "Aucun plat n'a pu être identifié sur cette photo. Vérifiez la netteté de l'image ou utilisez l'onglet Texte."
 
 export async function POST(req: Request) {
   try {
@@ -62,18 +74,25 @@ export async function POST(req: Request) {
         maxTokens: 3500,
       })
 
-      let meals = parseExtractedRecipesJson(rawResponse, "image")
-      if (meals.length === 0) {
+      const payload = readRecipeJsonPayload(rawResponse, "image")
+      let meals: ExtractedRecipe[]
+
+      if (payload.isJson) {
+        if (payload.recipes.length === 0) {
+          return NextResponse.json(
+            { error: payload.error || UNREADABLE_RECIPE_ERROR },
+            { status: 422 }
+          )
+        }
+        meals = payload.recipes
+      } else {
+        if (isAiErrorOrRefusalText(rawResponse)) {
+          return NextResponse.json({ error: UNREADABLE_RECIPE_ERROR }, { status: 422 })
+        }
         meals = extractRecipesFromTextLocal(rawResponse, "image").meals
-      }
-      if (meals.length === 0) {
-        return NextResponse.json(
-          {
-            error:
-              "Aucune recette ni aucun plat n'a pu être identifié sur cette photo. Vérifiez la netteté de l'image ou utilisez l'onglet Texte.",
-          },
-          { status: 422 }
-        )
+        if (meals.length === 0) {
+          return NextResponse.json({ error: UNREADABLE_RECIPE_ERROR }, { status: 422 })
+        }
       }
 
       const transcribedText = formatExtractedRecipesAsText(meals)
@@ -90,31 +109,58 @@ export async function POST(req: Request) {
       })
     }
 
-    const transcribedText = await transcribeImageBuffer(buffer, mimeType, customApiKey)
-
-    if (!transcribedText || transcribedText.length < 5) {
-      return NextResponse.json(
-        {
-          error:
-            "Aucun texte n'a pu être déchiffré sur cette image. Vérifiez la netteté et l'éclairage de la photo, ou configurez une clé d'API Vision (GEMINI_API_KEY, OPENAI_API_KEY ou GLM_API_KEY).",
-        },
-        { status: 422 }
-      )
-    }
-    const result = extractMealsFromText(transcribedText, "image", "list", {
-      splitCompoundDishes: importMode !== "recipe",
+    const rawResponse = await transcribeImageBuffer(buffer, mimeType, customApiKey, {
+      prompt: PLANNING_OR_LIST_VISION_PROMPT,
+      jsonMode: true,
+      maxTokens: 3500,
     })
-    const recipe = result.meals[0] || {
-      title: "Nouvelle recette",
-      ingredients: [],
-      detailedIngredients: [],
-      source: "image" as const,
+
+    const parsed = parsePlanningOrListVisionResponse(rawResponse)
+    if (!parsed.ok) {
+      return NextResponse.json({ error: parsed.error }, { status: 422 })
+    }
+
+    let transcribedText: string
+    switch (parsed.kind) {
+      case "planning":
+        transcribedText = parsed.lines.join("\n")
+        break
+      case "list":
+        transcribedText = parsed.dishes.join("\n")
+        break
+      case "raw":
+        transcribedText = parsed.text
+        break
+      default: {
+        const _exhaustive: never = parsed
+        return _exhaustive
+      }
+    }
+
+    if (!transcribedText.trim()) {
+      return NextResponse.json({ error: UNREADABLE_PLANNING_ERROR }, { status: 422 })
+    }
+
+    let result: ExtractedMealBatch
+    try {
+      result = extractMealsFromText(transcribedText, "image", "list", {
+        splitCompoundDishes: true,
+        skipOcrGibberishCheck: parsed.kind !== "raw",
+      })
+    } catch (extractErr) {
+      const message =
+        extractErr instanceof Error ? extractErr.message : UNREADABLE_PLANNING_ERROR
+      return NextResponse.json({ error: message }, { status: 422 })
+    }
+
+    if (result.meals.length === 0) {
+      return NextResponse.json({ error: UNREADABLE_PLANNING_ERROR }, { status: 422 })
     }
 
     return NextResponse.json({
       transcribedText,
       result,
-      recipe,
+      recipe: result.meals[0],
     })
   } catch (err) {
     const message = err instanceof Error ? err.message : "Erreur lors de l'analyse de l'image."

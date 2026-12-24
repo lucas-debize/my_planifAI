@@ -6,6 +6,7 @@ import {
   type ExtractedRecipe,
   type ExtractedMealBatch,
 } from "@/lib/ai/recipe-extractor"
+import { isAiErrorOrRefusalText } from "@/lib/ai/error-guard"
 import { transcribeCloudflareImage } from "@/lib/ai/cloudflare-vision"
 import {
   generateBasicRecipesWithFallback,
@@ -360,13 +361,20 @@ export async function extractRecipeFromImageAction(
       "Aucun texte n'a pu être déchiffré sur cette image. Vérifiez la netteté et l'éclairage de la photo, ou configurez une clé d'API Vision (GEMINI_API_KEY, OPENAI_API_KEY ou GLM_API_KEY) pour les semainiers manuscrits."
     )
   }
-  const result = extractMealsFromText(transcribedText, "image", "list")
-  const recipe = result.meals[0] || {
-    title: "Nouvelle recette",
-    ingredients: [],
-    detailedIngredients: [],
-    source: "image" as const,
+
+  if (isAiErrorOrRefusalText(transcribedText)) {
+    throw new Error(
+      "Aucun repas n'a pu être identifié sur cette photo. Vérifiez la netteté de l'image ou utilisez l'onglet Texte."
+    )
   }
+
+  const result = extractMealsFromText(transcribedText, "image", "list")
+  if (result.meals.length === 0) {
+    throw new Error(
+      "Aucun plat n'a pu être identifié sur cette photo. Vérifiez la netteté de l'image ou utilisez l'onglet Texte."
+    )
+  }
+  const recipe = result.meals[0]
 
   return {
     transcribedText,
@@ -441,6 +449,9 @@ export async function extractRecipeAction(input: {
   }
 
   if (input.importMode === "recipe") {
+    if (isAiErrorOrRefusalText(content)) {
+      throw new Error("Aucune recette ni aucun plat n'a été détecté dans ce texte.")
+    }
     const { batch, fallbackNotice } = await extractRecipesFromTextWithFallback(content)
     if (batch.meals.length === 0) {
       throw new Error("Aucune recette ni aucun plat n'a été détecté dans ce texte.")
@@ -452,6 +463,11 @@ export async function extractRecipeAction(input: {
   }
 
   // Mode texte libre
+  if (isAiErrorOrRefusalText(content)) {
+    throw new Error(
+      "Aucun plat ou ingrédient détecté. Assurez-vous d'inclure des noms de plats ou une liste d'ingrédients."
+    )
+  }
   const batch = extractMealsFromText(content, "text", "list", {
     splitCompoundDishes: input.importMode === "planning",
   })
@@ -459,7 +475,7 @@ export async function extractRecipeAction(input: {
     batch.meals.length === 0 ||
     (batch.meals.length === 1 &&
       batch.meals[0].ingredients.length === 0 &&
-      !batch.meals[0].title)
+      (!batch.meals[0].title || batch.meals[0].title === "Nouvelle recette"))
   ) {
     throw new Error(
       "Aucun plat ou ingrédient détecté. Assurez-vous d'inclure des noms de plats ou une liste d'ingrédients."
