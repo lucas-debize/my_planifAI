@@ -4,6 +4,7 @@ import { useEffect, useSyncExternalStore, useActionState, useState } from "react
 import { useTheme } from "next-themes"
 import {
   Check,
+  ChevronDown,
   Copy,
   Link2,
   Mail,
@@ -129,8 +130,8 @@ function FamilySection({
     return (
       <section className="flex flex-col gap-3">
         <h2 className="text-sm font-medium text-ink">Groupe familial</h2>
-        <p className="text-sm text-muted-foreground">
-          Créez un groupe pour partager vos repas, planning et courses avec vos proches.
+        <p className="text-xs sm:text-sm text-muted-foreground">
+          Partagez planning, recettes et courses avec vos proches.
         </p>
 
         <form action={createAction} className="flex flex-col gap-2">
@@ -254,9 +255,9 @@ function FamilySection({
 
       {isFull ? (
         <div className="flex flex-col gap-1 rounded-[0.75rem] border border-amber-500/20 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200">
-          <p className="font-semibold">La limite maximale de 10 personnes est atteinte</p>
+          <p className="font-semibold">Groupe complet (10/10)</p>
           <p className="text-muted-foreground dark:text-amber-300/80">
-            Le partage du code d&apos;invitation est désactivé. Supprimez des membres ou quittez le groupe pour libérer des places.
+            Les invitations sont désactivées tant que la limite est atteinte.
           </p>
         </div>
       ) : (
@@ -264,10 +265,10 @@ function FamilySection({
         <div className="flex flex-col gap-3 rounded-xl border border-line bg-surface p-3.5 shadow-xs">
           <div className="flex flex-col gap-1">
             <span className="text-xs font-semibold text-ink">
-              1. Inviter par e-mail (recommandé)
+              Inviter des proches
             </span>
             <p className="text-xs text-muted-foreground">
-              Ouvre votre boîte mail avec un message pré-rempli et le lien d&apos;adhésion directe.
+              Envoyez un e-mail pré-rempli ou copiez le lien d&apos;invitation.
             </p>
             <div className="mt-2 flex flex-wrap gap-2">
               <Button asChild size="sm" className="gap-1.5 text-xs">
@@ -302,7 +303,7 @@ function FamilySection({
 
           <div className="flex flex-col gap-1.5">
             <span className="text-xs font-semibold text-ink">
-              2. Ou partager le code d&apos;invitation
+              Code d&apos;invitation
             </span>
             <div className="flex min-w-0 items-center gap-2">
               <code className="min-w-0 flex-1 truncate rounded-[0.75rem] border border-line bg-muted/40 px-3 py-2 text-sm font-mono tracking-wider font-semibold">
@@ -325,7 +326,7 @@ function FamilySection({
                 ) : (
                   <Copy className="size-3.5" />
                 )}
-                <span>{copiedCode ? "Copié !" : "Copier le code"}</span>
+                <span>{copiedCode ? "Copié !" : "Copier"}</span>
               </Button>
             </div>
           </div>
@@ -389,7 +390,7 @@ export function AccountPanel({
         backHref="/semaine"
         backLabel="Retour au planning"
       />
-      <div className="flex flex-col gap-6 px-4 pb-8 md:max-w-lg md:px-8">
+      <div className="flex flex-col gap-5 sm:gap-6 px-3.5 sm:px-4 pt-4 pb-8 md:max-w-lg md:px-8">
         {current ? (
           <section className="flex flex-col gap-2">
             <h2 className="text-sm text-muted-foreground">Compte actuel</h2>
@@ -478,27 +479,30 @@ export function AccountPanel({
           </div>
         </fieldset>
 
-        {/* Guide d'installation iPhone / iOS */}
-        <div className="flex flex-col gap-2 rounded-xl border border-primary/20 bg-primary/5 p-3.5 text-xs">
-          <div className="flex items-center gap-2 font-semibold text-primary">
-            <Smartphone className="size-4 shrink-0" />
-            <span>Installer PlanifIA sur iPhone</span>
+        {/* Guide d'installation iPhone / iOS (replié par défaut) */}
+        <details className="group rounded-xl border border-primary/20 bg-primary/5 text-xs">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3.5 py-3 font-semibold text-primary [&::-webkit-details-marker]:hidden">
+            <span className="flex min-w-0 items-center gap-2">
+              <Smartphone className="size-4 shrink-0" />
+              <span className="truncate">Installer PlanifIA sur iPhone</span>
+            </span>
+            <ChevronDown className="size-4 shrink-0 transition-transform duration-200 group-open:rotate-180" />
+          </summary>
+          <div className="flex flex-col gap-2 border-t border-primary/15 px-3.5 pb-3.5 pt-2.5">
+            <ol className="list-decimal space-y-1.5 pl-4 text-muted-foreground">
+              <li>
+                Dans Safari, touchez <strong>Partager</strong> ⎋ puis{" "}
+                <strong>Sur l&apos;écran d&apos;accueil</strong> ➕.
+              </li>
+              <li>
+                Appuyez sur <strong>Ajouter</strong> en haut à droite.
+              </li>
+            </ol>
+            <p className="text-[11px] text-muted-foreground/90">
+              Ouvre l&apos;app en plein écran sans barre Safari.
+            </p>
           </div>
-          <ol className="list-decimal space-y-1.5 pl-4 text-muted-foreground">
-            <li>
-              Dans Safari sur votre iPhone, touchez le bouton <strong>Partager</strong> ⎋ (carré avec flèche vers le haut).
-            </li>
-            <li>
-              Faites défiler vers le bas et sélectionnez <strong>Sur l&apos;écran d&apos;accueil</strong> ➕.
-            </li>
-            <li>
-              Appuyez sur <strong>Ajouter</strong> en haut à droite.
-            </li>
-          </ol>
-          <p className="text-[11px] text-muted-foreground/90 pt-0.5">
-            ✨ L&apos;application s&apos;ouvre en plein écran sans barre Safari, rapide et réactive.
-          </p>
-        </div>
+        </details>
 
         <div className="flex flex-col gap-2 sm:flex-row">
           <form action={signOut}>

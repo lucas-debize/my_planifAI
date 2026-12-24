@@ -288,11 +288,9 @@ export function MealPicker({
         <span>Retour aux recettes</span>
       </button>
 
-      <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-900 dark:text-amber-200">
-        <p className="font-semibold">🍲 Reste de repas</p>
-        <p className="text-[11px] text-amber-800/80 dark:text-amber-300/80">
-          Ce plat est enregistré sans ingrédient lié : aucun doublon ne sera ajouté à votre liste de courses.
-        </p>
+      <div className="flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-900 dark:text-amber-200">
+        <span aria-hidden>🍲</span>
+        <span>Aucun ingrédient ajouté aux courses.</span>
       </div>
 
       <ScrollArea className="h-64" data-vaul-no-drag>
@@ -306,16 +304,16 @@ export function MealPicker({
                 <button
                   key={prevName}
                   type="button"
-                  className="tap-press flex min-h-12 w-full items-center justify-between rounded-xl border border-line bg-surface px-3 text-left hover:bg-muted"
+                  className="tap-press flex min-h-12 w-full items-center justify-between gap-2 rounded-xl border border-line bg-surface px-3 text-left hover:bg-muted"
                   onClick={() =>
                     assign({ id: "reste", name: `Reste : ${prevName}` }, "reste")
                   }
                 >
-                  <span className="flex items-center gap-2 text-sm font-medium text-ink">
-                    <span>🍲</span>
-                    <span>Reste : {prevName}</span>
+                  <span className="flex min-w-0 items-center gap-2 text-sm font-medium text-ink">
+                    <span className="shrink-0">🍲</span>
+                    <span className="truncate">Reste : {prevName}</span>
                   </span>
-                  <span className="text-xs font-medium text-primary">Poser</span>
+                  <span className="shrink-0 text-xs font-medium text-primary">Poser</span>
                 </button>
               ))}
             </div>
@@ -327,16 +325,16 @@ export function MealPicker({
             </span>
             <button
               type="button"
-              className="tap-press flex min-h-12 w-full items-center justify-between rounded-xl border border-line bg-surface px-3 text-left hover:bg-muted"
+              className="tap-press flex min-h-12 w-full items-center justify-between gap-2 rounded-xl border border-line bg-surface px-3 text-left hover:bg-muted"
               onClick={() =>
                 assign({ id: "reste", name: "Reste de repas" }, "reste")
               }
             >
-              <span className="flex items-center gap-2 text-sm font-medium text-ink">
-                <span>🍲</span>
-                <span>Reste de repas</span>
+              <span className="flex min-w-0 items-center gap-2 text-sm font-medium text-ink">
+                <span className="shrink-0">🍲</span>
+                <span className="truncate">Reste de repas</span>
               </span>
-              <span className="text-xs font-medium text-primary">Poser</span>
+              <span className="shrink-0 text-xs font-medium text-primary">Poser</span>
             </button>
           </div>
         </div>
@@ -350,7 +348,7 @@ export function MealPicker({
           type="button"
           variant="outline"
           size="sm"
-          className="tap-press h-9 gap-1.5 rounded-xl border-amber-500/30 bg-amber-500/10 text-xs font-semibold text-amber-950 dark:text-amber-200 hover:bg-amber-500/20 shadow-2xs"
+          className="tap-press h-9 min-w-0 gap-1.5 rounded-xl border-amber-500/30 bg-amber-500/10 px-2.5 text-xs font-semibold text-amber-950 dark:text-amber-200 hover:bg-amber-500/20 shadow-2xs"
           onClick={() => {
             if (previousMeals.length > 1) {
               setPickingReste(true)
@@ -366,7 +364,7 @@ export function MealPicker({
           }}
           title={previousMealInfo ? previousMealInfo.label : "Poser un reste"}
         >
-          <span>🍲</span>
+          <span className="shrink-0">🍲</span>
           <span className="truncate">{previousMealInfo ? "Poser ce reste" : "Poser un reste"}</span>
         </Button>
 
@@ -374,10 +372,10 @@ export function MealPicker({
           type="button"
           variant="outline"
           size="sm"
-          className="tap-press h-9 gap-1.5 rounded-xl border-primary/30 bg-primary/10 text-xs font-semibold text-primary hover:bg-primary/20 shadow-2xs"
+          className="tap-press h-9 min-w-0 gap-1.5 rounded-xl border-primary/30 bg-primary/10 px-2.5 text-xs font-semibold text-primary hover:bg-primary/20 shadow-2xs"
           onClick={handleAiSuggestSlot}
         >
-          <Sparkles className="size-3.5 text-primary" />
+          <Sparkles className="size-3.5 shrink-0 text-primary" />
           <span className="truncate">Remplir avec l&apos;IA</span>
         </Button>
       </div>
@@ -445,7 +443,7 @@ export function MealPicker({
           <button
             type="button"
             className={cn(
-              "flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 transition-all",
+              "flex min-w-0 items-center justify-center gap-1.5 rounded-lg px-2 sm:px-3 py-1.5 transition-all",
               tab === "primary"
                 ? "bg-card text-ink shadow-xs font-semibold"
                 : "text-muted-foreground hover:text-ink"
@@ -454,20 +452,22 @@ export function MealPicker({
           >
             {isFamilyMode ? (
               <>
-                <Users className="size-3.5" />
-                <span>Plats de la famille</span>
+                <Users className="size-3.5 shrink-0" />
+                <span className="sm:hidden">Famille</span>
+                <span className="hidden truncate sm:inline">Plats de la famille</span>
               </>
             ) : (
               <>
-                <User className="size-3.5" />
-                <span>Mes recettes perso</span>
+                <User className="size-3.5 shrink-0" />
+                <span className="sm:hidden">Perso</span>
+                <span className="hidden truncate sm:inline">Mes recettes perso</span>
               </>
             )}
           </button>
           <button
             type="button"
             className={cn(
-              "flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 transition-all",
+              "flex min-w-0 items-center justify-center gap-1.5 rounded-lg px-2 sm:px-3 py-1.5 transition-all",
               tab === "secondary"
                 ? "bg-card text-ink shadow-xs font-semibold"
                 : "text-muted-foreground hover:text-ink"
@@ -476,13 +476,15 @@ export function MealPicker({
           >
             {isFamilyMode ? (
               <>
-                <User className="size-3.5" />
-                <span>Mes recettes perso</span>
+                <User className="size-3.5 shrink-0" />
+                <span className="sm:hidden">Perso</span>
+                <span className="hidden truncate sm:inline">Mes recettes perso</span>
               </>
             ) : (
               <>
-                <Users className="size-3.5" />
-                <span>Recettes du groupe</span>
+                <Users className="size-3.5 shrink-0" />
+                <span className="sm:hidden">Famille</span>
+                <span className="hidden truncate sm:inline">Recettes du groupe</span>
               </>
             )}
           </button>
@@ -545,7 +547,7 @@ export function MealPicker({
                   <button
                     type="button"
                     className={cn(
-                      "tap-press flex min-h-12 w-full items-center justify-between gap-3 rounded-[0.75rem] px-3 text-left",
+                      "tap-press flex min-h-12 w-full items-center justify-between gap-2.5 rounded-[0.75rem] px-3 py-2 text-left",
                       chosen ? "bg-muted" : "hover:bg-muted"
                     )}
                     onClick={() =>
@@ -559,21 +561,32 @@ export function MealPicker({
                       )
                     }
                   >
-                    <span className="flex min-w-0 flex-col">
-                      <span className="font-fraunces text-base">{meal.name}</span>
-                      <span className="text-xs text-muted-foreground">
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <span className="line-clamp-2 break-words font-fraunces text-base leading-snug">
+                          {meal.name}
+                        </span>
+                        {meal.isBigMeal ? (
+                          <span className="shrink-0 rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300">
+                            🍲 Gros
+                          </span>
+                        ) : null}
+                      </span>
+                      <span className="truncate text-xs text-muted-foreground">
                         {ingredientCountLabel(meal.ingredients.length)}
                         {meal.createdByName ? ` · Par ${meal.createdByName}` : ""}
-                        {isCrossScopeTab
-                          ? isFamilyMode
-                            ? " · Cliquez pour importer dans le groupe"
-                            : " · Cliquez pour importer dans vos plats perso"
-                          : ""}
                       </span>
                     </span>
-                    {chosen ? (
-                      <Check className="size-5 shrink-0 text-accent" aria-hidden />
-                    ) : null}
+                    <span className="flex shrink-0 items-center gap-1.5">
+                      {isCrossScopeTab ? (
+                        <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary">
+                          Importer
+                        </span>
+                      ) : null}
+                      {chosen ? (
+                        <Check className="size-5 shrink-0 text-accent" aria-hidden />
+                      ) : null}
+                    </span>
                   </button>
                 </li>
               )

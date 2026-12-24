@@ -220,12 +220,12 @@ export function WeekBoard({
         <WeekSwitcher weekStart={weekStart} hrefFor={hrefForWeek} />
       </div>
 
-      <div className="sticky top-0 z-30 border-b border-line/80 bg-bg px-4 py-2 md:hidden shadow-2xs">
+      <div className="sticky top-0 z-30 border-b border-line/80 bg-bg px-3.5 py-1.5 md:hidden shadow-2xs">
         <WeekSwitcher compact weekStart={weekStart} hrefFor={hrefForWeek} />
       </div>
 
       {mobileWeek ? (
-        <div className="flex flex-col gap-4 px-4 py-4 md:hidden">
+        <div className="flex flex-col gap-3 px-3.5 py-3 md:hidden">
           <WeekDays
             weekStart={mobileWeek.start}
             slotFor={slotFor}
@@ -525,14 +525,14 @@ function WeekDays({
     <div
       className={
         stacked
-          ? "flex flex-col gap-4"
+          ? "flex flex-col gap-3"
           : "grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7 gap-3"
       }
     >
       {days.map((day) => {
         const iso = toISODate(day)
         return (
-          <section key={iso} className={dayPanelClass(day)}>
+          <section key={iso} className={cn(dayPanelClass(day), "min-w-0")}>
             <DayHeading day={day} />
             <div className="flex flex-col gap-2">
               {SLOTS.map((kind) => {

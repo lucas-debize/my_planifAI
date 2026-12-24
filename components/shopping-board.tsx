@@ -273,21 +273,23 @@ export function ShoppingBoard({
           </DropdownMenu>
         }
       />
-      <div className="px-4 md:px-8">
+      <div className="px-3.5 sm:px-4 md:px-8">
         <WeekSwitcher
           weekStart={weekStart}
           hrefFor={(iso) => `/courses?semaine=${iso}`}
         />
 
-        <div className="mt-4 flex flex-col gap-3">
+        <div className="mt-2.5 sm:mt-4 flex flex-col gap-2.5 sm:gap-3">
           {/* Barre de progression des courses */}
           {totalCount > 0 ? (
-            <div className="flex flex-col gap-1.5 rounded-xl border border-line/60 bg-surface p-3 shadow-2xs">
-              <div className="flex items-center justify-between text-xs font-semibold">
-                <span className="text-muted-foreground">Articles cochés</span>
-                <span className="text-primary font-bold">{checkedCount} / {totalCount} ({progressPercent}%)</span>
+            <div className="flex flex-col gap-1.5 rounded-xl border border-line/60 bg-surface px-3 py-2 sm:p-3 shadow-2xs">
+              <div className="flex items-center justify-between gap-2 text-xs font-semibold">
+                <span className="text-muted-foreground">Cochés</span>
+                <span className="tabular-nums font-bold text-primary">
+                  {checkedCount}/{totalCount} · {progressPercent}%
+                </span>
               </div>
-              <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+              <div className="h-1.5 sm:h-2 w-full overflow-hidden rounded-full bg-muted">
                 <div
                   className="h-full bg-primary transition-all duration-300 rounded-full"
                   style={{ width: `${progressPercent}%` }}
@@ -304,7 +306,7 @@ export function ShoppingBoard({
             <Input
               value={draft}
               maxLength={80}
-              placeholder="Ajouter un article rapide (ex: Café, Lait...)"
+              placeholder="Ajouter un article..."
               aria-label="Ajouter un article"
               className="flex-1 min-w-0 min-h-11 rounded-xl border-line/80 bg-surface shadow-2xs text-sm"
               onChange={(event) => setDraft(event.target.value)}
@@ -320,44 +322,44 @@ export function ShoppingBoard({
           </form>
 
           {/* Filtres et modes d'affichage */}
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <div className="flex min-h-10 items-center gap-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+            <div className="flex min-h-9 items-center gap-2">
               <Switch
                 id="hide-checked"
                 checked={hideChecked}
                 onCheckedChange={setHideChecked}
               />
-              <Label htmlFor="hide-checked" className="cursor-pointer text-xs sm:text-sm font-medium">
-                Masquer les cochés ({checkedCount})
+              <Label htmlFor="hide-checked" className="cursor-pointer whitespace-nowrap text-xs sm:text-sm font-medium">
+                Masquer cochés ({checkedCount})
               </Label>
             </div>
 
-            <div className="grid w-full grid-cols-2 rounded-xl bg-muted/70 p-1 text-xs font-medium sm:inline-flex sm:w-auto">
+            <div className="inline-grid grid-cols-2 rounded-xl bg-muted/70 p-0.5 text-xs font-medium">
               <button
                 type="button"
                 className={cn(
-                  "tap-press flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 transition-all",
+                  "tap-press flex items-center justify-center gap-1 rounded-lg px-2.5 py-1.5 whitespace-nowrap transition-all",
                   viewMode === "aisles"
                     ? "bg-card text-ink shadow-2xs font-bold"
                     : "text-muted-foreground hover:text-ink"
                 )}
                 onClick={() => setViewMode("aisles")}
               >
-                <Sparkles className="size-3.5 text-primary" />
-                <span>Par rayon</span>
+                <Sparkles className="size-3.5 shrink-0 text-primary" />
+                <span>Rayons</span>
               </button>
               <button
                 type="button"
                 className={cn(
-                  "tap-press flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 transition-all",
+                  "tap-press flex items-center justify-center gap-1 rounded-lg px-2.5 py-1.5 whitespace-nowrap transition-all",
                   viewMode === "alpha"
                     ? "bg-card text-ink shadow-2xs font-bold"
                     : "text-muted-foreground hover:text-ink"
                 )}
                 onClick={() => setViewMode("alpha")}
               >
-                <ArrowDownAZ className="size-3.5" />
-                <span>A à Z</span>
+                <ArrowDownAZ className="size-3.5 shrink-0" />
+                <span>A–Z</span>
               </button>
             </div>
           </div>
@@ -371,25 +373,25 @@ export function ShoppingBoard({
           actionHref={`/semaine/${weekStart}`}
         />
       ) : viewMode === "aisles" ? (
-        <div className="mt-4 flex flex-col gap-4 px-4 md:px-8">
+        <div className="mt-4 flex flex-col gap-3.5 sm:gap-4 px-3.5 sm:px-4 md:px-8">
           {aisleGroups.map(({ aisle, items }) => {
-            const checkedCount = items.filter((i) => i.checked).length
+            const aisleCheckedCount = items.filter((i) => i.checked).length
             return (
               <section
                 key={aisle.key}
-                className="rounded-2xl border border-line/60 bg-surface/80 p-3.5 shadow-2xs transition-all"
+                className="min-w-0 rounded-2xl border border-line/60 bg-surface/80 p-3 sm:p-3.5 shadow-2xs transition-all"
               >
-                <header className="mb-2 flex items-center justify-between px-1">
-                  <div className="flex items-center gap-2">
-                    <span className="text-lg" aria-hidden>
+                <header className="mb-2 flex items-center justify-between gap-2 px-1">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="shrink-0 text-lg" aria-hidden>
                       {aisle.icon}
                     </span>
-                    <h2 className="font-fraunces text-base font-bold text-ink">
+                    <h2 className="truncate font-fraunces text-base font-bold text-ink">
                       {aisle.label}
                     </h2>
                   </div>
-                  <span className="text-xs text-muted-foreground font-semibold rounded-full bg-muted px-2 py-0.5">
-                    {checkedCount} / {items.length}
+                  <span className="shrink-0 tabular-nums text-xs text-muted-foreground font-semibold rounded-full bg-muted px-2 py-0.5">
+                    {aisleCheckedCount} / {items.length}
                   </span>
                 </header>
                 <ul className="flex flex-col divide-y divide-line/30">
@@ -400,7 +402,7 @@ export function ShoppingBoard({
           })}
         </div>
       ) : (
-        <ul className="mt-4 flex flex-col gap-1 px-4 md:px-8">
+        <ul className="mt-4 flex flex-col gap-1 px-3.5 sm:px-4 md:px-8">
           {visible.map((line) => renderLineItem(line))}
         </ul>
       )}

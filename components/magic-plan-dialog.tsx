@@ -22,8 +22,8 @@ import { Label } from "@/components/ui/label"
 import { parseISODate, slotTitleDate } from "@/lib/dates"
 import { SLOT_LABEL, type SlotKind } from "@/lib/week"
 import {
+  applyRerollToProposals,
   generateWeekPlanProposal,
-  rerollSlot,
   type AutoPlanOptions,
   type PlanProposal,
 } from "@/lib/ai/auto-planner"
@@ -98,12 +98,8 @@ function MagicPlanModalContent({
   }
 
   function handleRerollSlot(index: number) {
-    const target = proposals[index]
-    if (!target) return
-
-    const replacement = rerollSlot({
-      slot: { date: target.date, kind: target.kind },
-      currentMealName: target.meal.name,
+    const result = applyRerollToProposals({
+      index,
       proposals,
       catalogMeals: meals,
       existingSlots: slots,
@@ -114,7 +110,7 @@ function MagicPlanModalContent({
       },
     })
 
-    if (!replacement) {
+    if (!result) {
       toast.info(
         onlyCatalog
           ? "Aucun autre plat disponible dans votre carnet pour ce créneau."
@@ -123,15 +119,8 @@ function MagicPlanModalContent({
       return
     }
 
-    setProposals((current) => {
-      const next = [...current]
-      next[index] = {
-        ...target,
-        meal: replacement,
-      }
-      return next
-    })
-    toast.success(`Créneau remplacé : « ${replacement.name} »`)
+    setProposals(result.proposals)
+    toast.success(`Créneau remplacé : « ${result.replacement.name} »`)
   }
 
   function handleApplyGenerator() {
@@ -148,6 +137,9 @@ function MagicPlanModalContent({
               name: p.meal.name,
               ingredients: p.meal.ingredients,
               origin: p.meal.origin,
+              isBigMeal: p.meal.isBigMeal,
+              isLeftover: p.meal.isLeftover,
+              leftoverOf: p.meal.leftoverOf,
             },
           }))
         )
@@ -181,7 +173,7 @@ function MagicPlanModalContent({
               Générer la semaine avec l&apos;IA
             </DialogTitle>
             <DialogDescription className="text-xs text-muted-foreground">
-              Complète intelligemment les créneaux vides en respectant l&apos;équilibre alimentaire.
+              Complète les créneaux vides automatiquement.
             </DialogDescription>
           </div>
         </div>
@@ -207,7 +199,7 @@ function MagicPlanModalContent({
             <div className="flex flex-col gap-2 rounded-xl border border-line bg-muted/30 p-2.5 text-xs">
               <div className="flex flex-col gap-1.5 w-full">
                 <div className="flex items-center justify-between text-[11px] font-semibold text-muted-foreground">
-                  <span>🥫 En stock ou envie de manger (facultatif)</span>
+                  <span>En stock ou envie</span>
                   {stockOrCravings.trim() ? (
                     <button
                       type="button"
@@ -227,7 +219,7 @@ function MagicPlanModalContent({
                       generate(onlyCatalog, stockOrCravings)
                     }
                   }}
-                  placeholder="ex: finir les courgettes, envie de pâtes, poulet..."
+                  placeholder="ex: courgettes, pâtes, poulet..."
                   className="h-8.5 rounded-lg text-xs bg-surface border-line"
                 />
               </div>
@@ -256,12 +248,6 @@ function MagicPlanModalContent({
                   <span>Tout régénérer</span>
                 </Button>
               </div>
-
-              {stockOrCravings.trim() ? (
-                <p className="text-[10px] text-muted-foreground">
-                  💡 Vos envies s&apos;appliquent aussi lorsque vous cliquez sur <strong>Changer</strong> pour un plat unique.
-                </p>
-              ) : null}
             </div>
 
             {/* Liste des propositions créneau par créneau */}
@@ -273,29 +259,40 @@ function MagicPlanModalContent({
                 return (
                   <div
                     key={`${proposal.date}:${proposal.kind}`}
-                    className="flex items-center justify-between gap-3 rounded-xl border border-line bg-surface/80 p-2.5 transition-colors hover:bg-muted/40"
+                    className="flex items-center justify-between gap-2.5 sm:gap-3 rounded-xl border border-line bg-surface/80 p-2.5 transition-colors hover:bg-muted/40"
                   >
                     <div className="flex min-w-0 flex-1 flex-col">
-                      <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wide">
+                      <span className="truncate text-[11px] font-semibold text-muted-foreground uppercase tracking-wide">
                         {dateLabel} · {SLOT_LABEL[proposal.kind]}
                       </span>
-                      <span className="truncate font-fraunces text-sm font-semibold text-ink">
+                      <span className="line-clamp-2 break-words font-fraunces text-sm font-semibold leading-snug text-ink">
                         {proposal.meal.name}
                       </span>
-                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px]">
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px]">
                         <span className="rounded-md bg-muted px-1.5 py-0.5 font-medium text-muted-foreground">
                           {categoryEmoji[proposal.meal.category] ?? "Équilibré"}
                         </span>
-                        <span
-                          className={cn(
-                            "rounded-md px-1.5 py-0.5 font-medium",
-                            proposal.meal.origin === "catalog"
-                              ? "bg-primary/10 text-primary"
-                              : "bg-accent/15 text-accent-fg"
-                          )}
-                        >
-                          {proposal.meal.origin === "catalog" ? "📖 Mon carnet" : "✨ Idée IA"}
-                        </span>
+                        {proposal.meal.isLeftover ? (
+                          <span className="rounded-md bg-amber-500/15 px-1.5 py-0.5 font-medium text-amber-800 dark:text-amber-300">
+                            🍲 Reste auto
+                          </span>
+                        ) : (
+                          <span
+                            className={cn(
+                              "rounded-md px-1.5 py-0.5 font-medium",
+                              proposal.meal.origin === "catalog"
+                                ? "bg-primary/10 text-primary"
+                                : "bg-accent/15 text-accent-fg"
+                            )}
+                          >
+                            {proposal.meal.origin === "catalog" ? "📖 Mon carnet" : "✨ Idée IA"}
+                          </span>
+                        )}
+                        {proposal.meal.isBigMeal ? (
+                          <span className="rounded-md bg-amber-500/15 px-1.5 py-0.5 font-medium text-amber-800 dark:text-amber-300">
+                            🍲 Gros repas
+                          </span>
+                        ) : null}
                       </div>
                     </div>
 
@@ -319,7 +316,7 @@ function MagicPlanModalContent({
 
           <div className="shrink-0 flex flex-col gap-2 border-t border-line bg-surface px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:flex-row sm:items-center sm:justify-between sm:px-6">
             <span className="text-center text-xs text-muted-foreground sm:text-left">
-              {proposals.length} créneau{proposals.length > 1 ? "s" : ""} à compléter
+              {proposals.length} créneau{proposals.length > 1 ? "x" : ""} à compléter
             </span>
             <div className="flex items-center gap-2">
               <Button
