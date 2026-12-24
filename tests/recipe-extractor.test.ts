@@ -6,6 +6,7 @@ import {
   extractRecipeFromText,
   extractRecipeFromHtml,
   extractMealsFromText,
+  extractRecipesFromTextLocal,
   getDefaultRecipeForDish,
   cleanDishName,
   splitCompoundDishLine,
@@ -444,6 +445,10 @@ Repas
       expect(cleanDishName("*(non renseigné)*")).toBe("")
       expect(cleanDishName("Invité(e)")).toBe("")
       expect(cleanDishName("Lundi midi : Salade")).toBe("Salade")
+      expect(cleanDishName("Désolé, je ne peux pas lire cette image")).toBe("")
+      expect(cleanDishName("Utilisez l'onglet Texte")).toBe("")
+      expect(cleanDishName("HTTP 503 Service Unavailable")).toBe("")
+      expect(cleanDishName("Lundi midi : Impossible de déchiffrer ce plat")).toBe("")
     })
   })
 
@@ -497,6 +502,14 @@ Repas
       expect(() => extractMealsFromText(gibberish, "image")).toThrow(
         "L'écriture manuscrite sur cette photo n'a pas pu être reconnue"
       )
+    })
+
+    it("rejette les réponses de refus ou d'erreur IA sur image même contenant des mots culinaires", () => {
+      const refusal =
+        "Désolé, je ne peux pas lire ce planning car l'image est trop floue et ne contient aucun repas."
+      expect(() => extractMealsFromText(refusal, "image", "list")).toThrow(/n'a pas pu être lue/i)
+      expect(extractRecipesFromTextLocal(refusal, "image").meals).toEqual([])
+      expect(extractMealsFromText(refusal, "text", "list").meals).toEqual([])
     })
 
     it("extrait une liste de plats simples en mode planning forcé", () => {
@@ -973,6 +986,34 @@ Ingrédients :
         "Petits pois",
         "Steak",
         "Poisson",
+        "Gratin de courgettes",
+        "Purée",
+        "Frites",
+        "Galette",
+        "Wrap",
+        "Velouté",
+        "Soupe",
+        "Poulet",
+        "Saumon",
+        "Cabillaud",
+        "Lentilles",
+        "Courgettes",
+        "Pommes de terre",
+        "Pâtes",
+        "Riz",
+        "Jambon",
+        "Oeufs au plat",
+        "Oeufs brouillés",
+        "Oeufs coque",
+        "Quiche",
+        "Tarte",
+        "Salade",
+        "Gratin",
+        "Curry",
+        "Boeuf carotte",
+        "Pavé de boeuf",
+        "Porc",
+        "Dinde",
       ]
 
       for (const dish of dishes) {
@@ -980,9 +1021,11 @@ Ingrédients :
         expect(ings.length).toBeGreaterThan(0)
       }
 
-      // Les plats inconnus restent vides
+      // Les plats inconnus ou sans correspondance fiable restent vides
       expect(getDefaultRecipeForDish("Wok exotique")).toEqual([])
       expect(getDefaultRecipeForDish("Corne de boeuf")).toEqual([])
+      expect(getDefaultRecipeForDish("Plat mystère inconnu")).toEqual([])
+      expect(getDefaultRecipeForDish("Chorizo")).toEqual([])
     })
   })
 })

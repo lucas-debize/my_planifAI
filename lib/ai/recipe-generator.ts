@@ -150,14 +150,15 @@ export function parseGeneratedRecipesJson(
   return result
 }
 
-function buildRecipePrompt(dishes: readonly string[]): string {
+export function buildRecipePrompt(dishes: readonly string[]): string {
   const dishList = JSON.stringify(dishes)
-  return `Tu es un assistant culinaire français. Pour chaque plat de la liste suivante, donne une recette basique avec 2 à 7 ingrédients essentiels et leurs quantités pour environ 4 personnes.
+  return `Tu es un assistant culinaire français. Pour chaque plat ou aliment de la liste suivante, donne une liste de 1 à 7 ingrédients essentiels et leurs quantités pour environ 4 personnes.
 Règles strictes :
 - Réponds UNIQUEMENT avec un objet JSON valide au format : {"recipes":[{"dish":"...","ingredients":[{"name":"...","quantity":"..."}]}]}
 - Aucune étape de préparation, aucun commentaire, aucun markdown.
 - Conserve EXACTEMENT la chaîne d'entrée dans le champ "dish", même si elle contient une faute de frappe OCR (déduis le plat visé pour les ingrédients).
-- Si un élément n'est pas un plat cuisiné ou un aliment (ex: "Restaurant", "Pique-nique", "Reste", "Invité"), retourne une liste "ingredients": [].
+- Pour TOUT plat réel ou aliment comestible (même simple comme "Haricots verts", "Pâtes", "Steak", "Salade verte", "Frites"), retourne TOUJOURS entre 1 et 7 ingrédients essentiels (ex: "Haricots verts" -> Haricots verts + Beurre/Ail, "Steak" -> Steak + Beurre). Ne retourne JAMAIS une liste vide pour un plat ou un aliment.
+- Réserve STRICTEMENT "ingredients": [] aux mentions qui ne sont ni un plat cuisiné ni un aliment (uniquement des libellés comme "Restaurant", "Reste", "Pique-nique", "Invité").
 - Noms d'ingrédients courts en français (ex: "Pommes de terre", "Crème fraîche"), quantités simples (ex: "400g", "20cl", "3").
 
 Plats : ${dishList}`

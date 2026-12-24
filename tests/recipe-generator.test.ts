@@ -1,5 +1,6 @@
 import { describe, expect, it, afterEach } from "bun:test"
 import {
+  buildRecipePrompt,
   parseGeneratedRecipesJson,
   generateBasicRecipesWithFallback,
 } from "@/lib/ai/recipe-generator"
@@ -11,6 +12,21 @@ describe("Génération de recettes basiques (recipe-generator)", () => {
 
   afterEach(() => {
     globalThis.fetch = originalFetch
+  })
+
+  describe("buildRecipePrompt", () => {
+    it("impose 1 à 7 ingrédients pour tout plat ou aliment simple et réserve [] aux libellés non-alimentaires", () => {
+      const prompt = buildRecipePrompt(["Haricots verts", "Pâtes", "Steak", "Restaurant"])
+      expect(prompt).toContain("1 à 7 ingrédients")
+      expect(prompt).toContain("Haricots verts")
+      expect(prompt).toContain("Pâtes")
+      expect(prompt).toContain("Steak")
+      expect(prompt).toContain('"ingredients": []')
+      expect(prompt).toContain("Restaurant")
+      expect(prompt).toContain("Reste")
+      expect(prompt).toContain("Pique-nique")
+      expect(prompt).toContain("Invité")
+    })
   })
 
   describe("parseGeneratedRecipesJson", () => {
