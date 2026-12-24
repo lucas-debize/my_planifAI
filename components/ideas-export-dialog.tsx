@@ -143,8 +143,7 @@ export function IdeasExportDialog({
                     Sauvegarde complète (.json)
                   </h3>
                   <p className="text-xs text-muted-foreground">
-                    Conserve titres, ingrédients et quantités pour réimporter
-                    votre carnet plus tard.
+                    Titres, ingrédients et quantités pour réimport.
                   </p>
                 </div>
               </div>
@@ -175,8 +174,7 @@ export function IdeasExportDialog({
                   Carnet lisible (.txt)
                 </h3>
                 <p className="text-xs text-muted-foreground">
-                  Format clair à lire, partager ou imprimer avec la liste des
-                  ingrédients par plat.
+                  Liste claire à lire, partager ou imprimer.
                 </p>
               </div>
             </div>

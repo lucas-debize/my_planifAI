@@ -6,6 +6,7 @@ import { AlertTriangle, Check, Loader2, Pencil, Sparkles, X } from "lucide-react
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { Switch } from "@/components/ui/switch"
 import { ingredientCountLabel } from "@/components/meal-picker"
 import { generateBasicRecipesAction } from "@/lib/actions/ai"
 import { upsertMeal } from "@/lib/actions/meals"
@@ -39,6 +40,7 @@ export function MealForm({
   onCancel?: () => void
 }) {
   const [name, setName] = useState(meal?.name ?? initialName ?? "")
+  const [isBigMeal, setIsBigMeal] = useState(Boolean(meal?.isBigMeal))
   const [ingredients, setIngredients] = useState<FormIngredientItem[]>(() =>
     meal?.ingredients.map((item) => ({
       name: item.name,
@@ -206,6 +208,7 @@ export function MealForm({
         id: targetMealId ?? meal?.id,
         name: name.trim(),
         ingredientNames: submitIngredients,
+        isBigMeal,
       })
       toast.success(
         targetMealId ? "Ancien plat écrasé et mis à jour" : "Plat enregistré"
@@ -337,6 +340,25 @@ export function MealForm({
         />
       </div>
 
+      <div className="flex items-center justify-between gap-3 rounded-xl border border-line/80 bg-surface px-3.5 py-2.5 shadow-2xs">
+        <div className="min-w-0">
+          <Label
+            htmlFor="meal-big-meal"
+            className="cursor-pointer text-sm font-semibold text-ink"
+          >
+            🍲 Gros repas
+          </Label>
+          <p className="text-xs text-muted-foreground">
+            Met un reste au repas suivant
+          </p>
+        </div>
+        <Switch
+          id="meal-big-meal"
+          checked={isBigMeal}
+          onCheckedChange={setIsBigMeal}
+        />
+      </div>
+
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Label htmlFor="ingredient-draft">Ingrédients &amp; Quantités</Label>
@@ -353,10 +375,11 @@ export function MealForm({
             ) : (
               <Sparkles className="size-3.5" />
             )}
-            <span>Recette basique IA</span>
+            <span className="sm:hidden">Recette IA</span>
+            <span className="hidden sm:inline">Recette basique IA</span>
           </Button>
         </div>
-        <span className="text-[11px] text-muted-foreground">
+        <span className="hidden text-[11px] text-muted-foreground sm:block">
           Cliquez sur un ingrédient pour modifier sa quantité
         </span>
 
@@ -459,7 +482,7 @@ export function MealForm({
         <Input
           id="ingredient-draft"
           value={draft}
-          placeholder="ex: 200g farine, 3 oeufs, 1 c. à soupe d'huile..."
+          placeholder="ex: 200g farine, 3 oeufs..."
           className="min-h-11 rounded-xl border-line/80 bg-surface shadow-2xs text-sm focus-visible:ring-primary/30"
           onChange={(event) => {
             setDraft(event.target.value)
